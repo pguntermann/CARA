@@ -1156,6 +1156,39 @@ class AppController:
         self._update_board_visibility_setting("show_castling_rights_widget", show_widget)
         status = "Castling rights shown" if show_widget else "Castling rights hidden"
         self.set_status(status)
+
+    def place_board_widget(self, widget_id: str, side: str, index: int, align: str = "start") -> None:
+        """Place a board chrome widget on a side, attachment edge, and insertion index."""
+        from app.services.board_widget_layout import (
+            WIDGET_LABELS,
+            align_edge_label,
+            layouts_equal,
+            place_widget,
+        )
+
+        board_model = self.board_controller.get_board_model()
+        layout = place_widget(board_model.widget_layout, widget_id, side, index, align)
+        if layouts_equal(layout, board_model.widget_layout):
+            return
+        self.board_controller.set_widget_layout(layout)
+        self._update_board_visibility_setting("widget_layout", board_model.widget_layout)
+        label = WIDGET_LABELS.get(widget_id, widget_id)
+        edge = align_edge_label(side, align)
+        self.set_status(f"{label} moved to the {edge} of the {side}")
+
+    def reset_board_widget_layout(self) -> None:
+        """Restore the built-in board chrome widget layout."""
+        self.board_controller.reset_widget_layout()
+        board_model = self.board_controller.get_board_model()
+        self._update_board_visibility_setting("widget_layout", board_model.widget_layout)
+        self.set_status("Board widget layout reset")
+
+    def toggle_lock_widget_layout(self) -> None:
+        """Toggle whether board chrome widgets can be dragged."""
+        self.board_controller.toggle_lock_widget_layout()
+        locked = self.board_controller.get_board_model().lock_widget_layout
+        self._update_board_visibility_setting("lock_widget_layout", locked)
+        self.set_status("Widget layout locked" if locked else "Widget layout unlocked")
     
     def toggle_positional_heatmap_visibility(self) -> None:
         """Toggle the visibility of positional heat-map.
@@ -1361,6 +1394,8 @@ class AppController:
             "show_evaluation_bar": board_model.show_evaluation_bar,
             "show_material_widget": board_model.show_material_widget,
             "show_game_tags_widget": board_model.show_game_tags_widget,
+            "widget_layout": board_model.widget_layout,
+            "lock_widget_layout": board_model.lock_widget_layout,
         })
         
         # Update PGN visibility settings through UserSettingsService
