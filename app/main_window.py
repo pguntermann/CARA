@@ -1925,6 +1925,10 @@ class MainWindow(QMainWindow):
     def _on_castling_rights_widget_visibility_changed(self, show: bool) -> None:
         """Handle castling rights widget visibility change to update menu toggle."""
         self._update_castling_rights_widget_action_state(show)
+
+    def _on_widget_layout_lock_changed(self, locked: bool) -> None:
+        """Handle widget layout lock changes from the board model."""
+        self._update_lock_widget_layout_action_state(locked)
     
     def _update_evaluation_bar_action_state(self, show: bool) -> None:
         """Update the evaluation bar visibility menu action toggle state.
@@ -1953,6 +1957,11 @@ class MainWindow(QMainWindow):
         """Update the castling rights widget visibility menu action toggle state."""
         if hasattr(self, "castling_rights_widget_action"):
             self.castling_rights_widget_action.setChecked(show)
+
+    def _update_lock_widget_layout_action_state(self, locked: bool) -> None:
+        """Update the widget layout lock menu action toggle state."""
+        if hasattr(self, "lock_widget_layout_action"):
+            self.lock_widget_layout_action.setChecked(bool(locked))
     
     def _update_positional_heatmap_action_state(self, show: bool) -> None:
         """Update the positional heat-map visibility menu action toggle state.
@@ -4734,6 +4743,10 @@ class MainWindow(QMainWindow):
         board_model.set_show_game_tags_widget(show_game_tags_widget)
         self._update_game_tags_widget_action_state(show_game_tags_widget)
         
+        board_model.set_widget_layout(board_visibility.get("widget_layout"))
+        board_model.set_lock_widget_layout(bool(board_visibility.get("lock_widget_layout", False)))
+        self._update_lock_widget_layout_action_state(board_model.lock_widget_layout)
+
         # Show Evaluation Bar
         show_evaluation_bar = board_visibility.get("show_evaluation_bar", False)
         board_model.set_show_evaluation_bar(show_evaluation_bar)

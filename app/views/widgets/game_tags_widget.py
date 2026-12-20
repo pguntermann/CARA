@@ -31,23 +31,33 @@ class GameTagsWidget(QWidget):
 
         self._load_config()
 
-        # Board-attached widgets use fixed width; height is set by the board view.
-        self.setFixedWidth(self.widget_width)
-        if getattr(self, "min_interactive_height", 0) and self.min_interactive_height > 0:
-            self.setMinimumHeight(int(self.min_interactive_height))
-        if self.max_height and self.max_height > 0:
-            self.setMaximumHeight(self.max_height)
+        self._attachment_side = "right"
+        self.set_attachment_side("right")
 
         self._refresh()
+
+    def set_attachment_side(self, side: str) -> None:
+        """Fix width on left/right sides; size to content on every side."""
+        side_key = str(side).strip().lower()
+        if side_key not in ("left", "right", "top", "bottom"):
+            side_key = "right"
+        self._attachment_side = side_key
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        if side_key in ("left", "right"):
+            self.setFixedWidth(self.widget_width)
+            if self.max_height and self.max_height > 0:
+                self.setMaximumHeight(self.max_height)
+        self._layout_chips()
 
     def _load_config(self) -> None:
         board_cfg = (self.config.get("ui", {}) or {}).get("panels", {}).get("main", {}).get("board", {})
         tags_cfg = board_cfg.get("game_tags_widget", {})
         self.widget_width = int(tags_cfg.get("width", 170))
-        self.min_interactive_height = int(tags_cfg.get("min_interactive_height", 0))
-        # max_height: if <= 0, board will size this widget to available height.
+        # max_height: if <= 0, the board caps the widget to the available side length.
         self.max_height = int(tags_cfg.get("max_height", 0))
         self.flow_spacing = int(tags_cfg.get("flow_spacing", 6))
+        self._context_menu_padding = max(0, int(tags_cfg.get("context_menu_padding", 64)))
 
         chip_cfg = tags_cfg.get("chip", {}) if isinstance(tags_cfg.get("chip", {}), dict) else {}
         self.chip_border_radius = int(chip_cfg.get("border_radius", 10))
@@ -169,47 +179,124 @@ class GameTagsWidget(QWidget):
 
         self._layout_chips()
         self.update()
+        self._notify_parent_layout()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._layout_chips()
 
-    def _layout_chips(self) -> None:
-        """Deterministically place chips with wrapping (no Qt layout manager)."""
+    def minimum_content_extent(self) -> int:
+        """Smallest chip-row size."""
+        return max(1, int(self.chip_min_height))
+
+    def context_menu_padding(self) -> int:
+        """Extra hit margin around the widget for opening the tags menu."""
+        return int(self._context_menu_padding)
+
+    def measure_flow(self, max_width: int) -> Tuple[int, int]:
+        """Return ``(used_width, used_height)`` for chips wrapped to ``max_width``."""
+        max_width = max(1, int(max_width))
+        min_extent = self.minimum_content_extent()
         if not self._chips:
-            return
-        w_total = max(1, int(self.width()))
+            return min(max_width, min_extent), min_extent
+
         spacing = int(self.flow_spacing)
         x = 0
         y = 0
         line_h = 0
-
+        used_w = 0
         for chip in self._chips:
-            try:
-                chip.ensurePolished()
-                chip.adjustSize()
-            except Exception:
-                pass
-            try:
-                sh = chip.sizeHint()
-            except Exception:
-                sh = QSize(chip.minimumWidth(), chip.minimumHeight())
-
-            cw = max(int(chip.minimumWidth()), int(sh.width()), 1)
-            ch = max(int(chip.minimumHeight()), int(sh.height()), 1)
-
-            if x > 0 and x + cw > w_total:
+            cw, ch = self._chip_size(chip)
+            cw = min(cw, max_width)
+            if x > 0 and x + cw > max_width:
                 x = 0
                 y += line_h + spacing
                 line_h = 0
-
-            chip.setGeometry(int(x), int(y), int(min(cw, w_total)), int(ch))
-            x += min(cw, w_total) + spacing
+            used_w = max(used_w, x + cw)
+            x += cw + spacing
             line_h = max(line_h, ch)
+        height = y + line_h
+        return max(used_w, 1), max(height, min_extent)
+
+    def preferred_along_size(self, side: str, max_along: int) -> int:
+        """Preferred packed length for ``side``, capped by ``max_along``."""
+        max_along = max(1, int(max_along))
+        side_key = str(side).strip().lower()
+        if not self._chips:
+            return min(self.minimum_content_extent(), max_along)
+        if side_key in ("left", "right"):
+            _width, height = self.measure_flow(self.widget_width)
+            if self.max_height and self.max_height > 0:
+                height = min(height, int(self.max_height))
+            return max(self.minimum_content_extent(), min(height, max_along))
+        width, _height = self.measure_flow(max_along)
+        return max(self.minimum_content_extent(), min(width, max_along))
+
+    def preferred_cross_size(self, side: str, along_size: int) -> int:
+        """Preferred thickness for ``side`` after the packed length is known."""
+        side_key = str(side).strip().lower()
+        if side_key in ("left", "right"):
+            return int(self.widget_width)
+        _width, height = self.measure_flow(max(1, int(along_size)))
+        return max(self.minimum_content_extent(), height)
+
+    def _chip_size(self, chip: QPushButton) -> Tuple[int, int]:
+        try:
+            chip.ensurePolished()
+            chip.adjustSize()
+        except Exception:
+            pass
+        try:
+            hint = chip.sizeHint()
+        except Exception:
+            hint = QSize(chip.minimumWidth(), chip.minimumHeight())
+        width = max(int(chip.minimumWidth()), int(hint.width()), 1)
+        height = max(int(chip.minimumHeight()), int(hint.height()), 1)
+        return width, height
+
+    def _notify_parent_layout(self) -> None:
+        parent = self.parent()
+        if parent is None or not hasattr(parent, "_reflow_chrome"):
+            return
+        if not getattr(parent, "castling_rights_widget", None):
+            return
+        parent._reflow_chrome()
+
+    def _layout_chips(self) -> None:
+        """Place chips with wrapping. Rows align toward the board on the left and right."""
+        if not self._chips:
+            return
+        w_total = max(1, int(self.width()))
+        spacing = int(self.flow_spacing)
+        rows: List[List[Tuple[QPushButton, int, int]]] = []
+        current: List[Tuple[QPushButton, int, int]] = []
+        x = 0
+        for chip in self._chips:
+            cw, ch = self._chip_size(chip)
+            cw = min(cw, w_total)
+            if current and x + cw > w_total:
+                rows.append(current)
+                current = []
+                x = 0
+            current.append((chip, cw, ch))
+            x += cw + spacing
+        if current:
+            rows.append(current)
+
+        align_right = self._attachment_side == "left"
+        y = 0
+        for row in rows:
+            row_width = sum(cw for _chip, cw, _ch in row) + spacing * (len(row) - 1)
+            x = max(0, w_total - row_width) if align_right else 0
+            line_h = 0
+            for chip, cw, ch in row:
+                chip.setGeometry(int(x), int(y), int(cw), int(ch))
+                x += cw + spacing
+                line_h = max(line_h, ch)
+            y += line_h + spacing
 
     def _make_chip(self, name: str, color: Tuple[int, int, int], *, managed: bool) -> QPushButton:
         btn = QPushButton(name, self)
-        btn.setCursor(Qt.CursorShape.ArrowCursor)
         btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         btn.setMinimumHeight(int(self.chip_min_height))
         btn.setFlat(True)

@@ -1,5 +1,20 @@
 # Release Notes
 
+# CARA v2.9.4 - More flow
+
+**Release Date:** 20.12.2026
+
+This release lets you **drag the board widgets** around the chessboard edges. The evaluation bar, material widget, Game Tags widget, turn indicator, and castling-rights widget can sit on any side, pack toward either end of that side or the center, and keep their arrangement between sessions. The layout can be locked against accidental moves and restored to the default layout.
+
+- **Dragging:** Drag any of these widgets onto the left, right, top, or bottom edge of the board. While you drag, CARA shows a dashed outline of the landing spot.
+- **Lock and reset:** **Board → Lock widget layout** keeps the current arrangement fixed until you unlock it. **Board → Reset widget layout** restores the default arrangement. 
+- **Saved layout:** The arrangement and lock state are stored in your user settings and restored the next time you start CARA.
+- **Evaluation bar:** On the top or bottom the bar is horizontal, with White’s advantage growing leftward from the center. When it shares a side with other widgets, it shrinks to the remaining space.
+- **Material widget:** On the top or bottom the captured-piece counts and material difference use a compact row, or two columns when the available width is too narrow for one row.
+- **Game Tags widget:** The widget sizes to its chips, so other widgets can sit closer. Chips align toward the board on the left and right sides. 
+
+---
+
 # CARA v2.9.3 - Regex Editor & Player Stats KPI hover tips
 
 **Release Date:** 01.11.2026

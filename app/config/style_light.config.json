@@ -1257,19 +1257,59 @@
               170,
               174,
               182
-            ]
+            ],
+            "section_spacing": 10,
+            "text_spacing": 6,
+            "horizontal_item_spacing": 6,
+            "horizontal_separator_gap": 10,
+            "horizontal_row_spacing": 6
+          },
+          "widget_layout": {
+            "gap": 6,
+            "min_stretch_size": 40,
+            "drop_outline": {
+              "min_band_thickness": 18,
+              "min_rail_thickness": 26,
+              "marker_size": 6,
+              "color": [
+                92,
+                176,
+                255
+              ],
+              "border_alpha": 210,
+              "fill_alpha": 28,
+              "border_width": 1.4,
+              "radius": 6,
+              "source_dim_alpha": 50,
+              "label_background_color": [
+                24,
+                28,
+                36,
+                230
+              ],
+              "label_border_alpha": 220,
+              "label_border_width": 1.2,
+              "label_text_color": [
+                236,
+                242,
+                255
+              ],
+              "label_padding_x": 18,
+              "label_padding_y": 10,
+              "label_offset": 14,
+              "label_radius": 8
+            }
           },
           "game_tags_widget": {
             "width": 170,
             "max_height": 0,
-            "min_interactive_height": 200,
+            "context_menu_padding": 64,
             "padding": [
               10,
               10,
               15,
               14
             ],
-            "spacing_below_material": 20,
             "flow_spacing": 6,
             "chip": {
               "border_radius": 10,

@@ -71,6 +71,10 @@ def build_board_context_menu(mw: Any, *, parent: Optional[Any] = None) -> QMenu:
         if act is not None:
             gi_center_menu.addAction(act)
 
+    menu.addSeparator()
+    _add_action_attr("lock_widget_layout_action")
+    _add_action_attr("reset_widget_layout_action")
+
     wire_context_menu_icon_retheming(menu, mw)
     return menu
 

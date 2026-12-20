@@ -46,6 +46,9 @@ class MaterialWidget(QWidget):
         self.config = config
         self._board_model: Optional[BoardModel] = None
         self._is_flipped = False
+        self._attachment_side = "right"
+        self._available_along = 0
+        self._horizontal_columns = False
         
         # Track captured pieces (pieces that were on board initially but are now gone)
         self._initial_white_pieces: Dict[int, int] = {}  # {piece_type: count}
@@ -92,15 +95,22 @@ class MaterialWidget(QWidget):
         self.black_text_color = QColor(*material_config.get("black_text_color", [200, 200, 200]))
         self.difference_text_color = QColor(*material_config.get("difference_text_color", [255, 255, 100]))
         self.separator_color = QColor(*material_config.get("separator_color", [100, 100, 105]))
+        self.section_spacing = max(0, int(material_config.get("section_spacing", 10)))
+        self.text_spacing = max(0, int(material_config.get("text_spacing", 6)))
+        self.horizontal_item_spacing = max(0, int(material_config.get("horizontal_item_spacing", 6)))
+        self.horizontal_separator_gap = max(0, int(material_config.get("horizontal_separator_gap", 10)))
+        self.horizontal_row_spacing = max(0, int(material_config.get("horizontal_row_spacing", 6)))
         
         required_height = self._minimum_widget_height_for_layout()
         self.widget_height = max(self.widget_height, required_height)
+        self._vertical_width = int(self.widget_width)
+        self._vertical_height = int(self.widget_height)
         self.setFixedSize(self.widget_width, self.widget_height)
 
     def _minimum_widget_height_for_layout(self) -> int:
         """Minimum height so paintEvent's vertical stack fits; mirrors paintEvent spacing exactly."""
-        spacing = 10
-        text_spacing = 6
+        spacing = self.section_spacing
+        text_spacing = self.text_spacing
         rows_per_side = 2
         spacing_unit = spacing // 2
         separator_thickness = 1
@@ -123,6 +133,92 @@ class MaterialWidget(QWidget):
         self.setMinimumSize(self.widget_width, self.widget_height)
         self.setMaximumSize(self.widget_width, self.widget_height)
     
+    def set_attachment_side(self, side: str, available_width: Optional[int] = None) -> None:
+        """Use a compact row on the top or bottom, and the stacked layout on the sides."""
+        side_key = str(side).strip().lower()
+        if side_key not in ("left", "right", "top", "bottom"):
+            side_key = "right"
+        along = self._available_along if available_width is None else max(0, int(available_width))
+        if (
+            side_key == self._attachment_side
+            and along == self._available_along
+            and self._size_matches_attachment()
+        ):
+            return
+        self._attachment_side = side_key
+        self._available_along = along
+        self._apply_attachment_size()
+        self.update()
+
+    def _horizontal_attachment(self) -> bool:
+        return self._attachment_side in ("top", "bottom")
+
+    def _size_matches_attachment(self) -> bool:
+        if self._horizontal_attachment():
+            width, height = self._horizontal_size()
+            return self.width() == width and self.height() == height
+        return self.width() == self._vertical_width and self.height() == self._vertical_height
+
+    def _apply_attachment_size(self) -> None:
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        if self._horizontal_attachment():
+            width, height = self._horizontal_size()
+            self.widget_width = width
+            self.widget_height = height
+        else:
+            self.widget_width = self._vertical_width
+            self.widget_height = self._vertical_height
+        self.setFixedSize(self.widget_width, self.widget_height)
+
+    def _piece_slot_width(self, fm: QFontMetrics, piece_type: int) -> int:
+        letter = self.PIECE_LETTERS.get(piece_type, "?")
+        return max(
+            fm.horizontalAdvance(f"{letter}:0"),
+            fm.horizontalAdvance(f"{letter}:8"),
+        )
+
+    def _row_width(self, fm: QFontMetrics, order: List[int]) -> int:
+        spacing = self.horizontal_item_spacing
+        if not order:
+            return 0
+        return sum(self._piece_slot_width(fm, piece_type) for piece_type in order) + spacing * (len(order) - 1)
+
+    def _capture_group_width(self, fm: QFontMetrics) -> int:
+        return self._row_width(fm, [chess.PAWN, chess.BISHOP, chess.KNIGHT, chess.ROOK, chess.QUEEN])
+
+    def _capture_column_width(self, fm: QFontMetrics) -> int:
+        return max(
+            self._row_width(fm, [chess.PAWN, chess.BISHOP, chess.KNIGHT]),
+            self._row_width(fm, [chess.ROOK, chess.QUEEN]),
+        )
+
+    def _one_row_width(self, fm: QFontMetrics) -> int:
+        group = self._capture_group_width(fm)
+        score = fm.horizontalAdvance("Δ: +00.0")
+        separator_gap = self.horizontal_separator_gap
+        return self.padding[3] + group + separator_gap + group + separator_gap + score + self.padding[1]
+
+    def _column_width(self, fm: QFontMetrics) -> int:
+        column = self._capture_column_width(fm)
+        score = fm.horizontalAdvance("Δ: +00.0")
+        gap = self.horizontal_separator_gap
+        return self.padding[3] + column + gap + column + gap + score + self.padding[1]
+
+    def _horizontal_size(self) -> tuple[int, int]:
+        font = QFont(self.font_family, self.font_size)
+        fm = QFontMetrics(font)
+        one_row = self._one_row_width(fm)
+        if self._available_along > 0 and one_row > self._available_along:
+            self._horizontal_columns = True
+            width = self._column_width(fm)
+            height = self.padding[0] + fm.height() * 2 + self.horizontal_row_spacing + self.padding[2]
+        else:
+            self._horizontal_columns = False
+            width = one_row
+            height = self.padding[0] + fm.height() + self.padding[2]
+        return max(1, width), max(1, height)
+
     def set_board_model(self, model: BoardModel) -> None:
         """Set the board model to observe.
         
@@ -328,10 +424,108 @@ class MaterialWidget(QWidget):
         # Convert to pawns (divide by 100)
         return balance / 100.0
     
+    def _difference_text(self) -> str:
+        material_diff = self._calculate_material_difference()
+        if abs(material_diff) < 0.01:
+            return "Δ: 0.0"
+        if material_diff > 0:
+            return f"Δ: +{material_diff:.1f}"
+        return f"Δ: {material_diff:.1f}"
+
+    def _paint_horizontal(self, painter: QPainter) -> None:
+        """Draw both capture groups and the material difference on one row."""
+        width = self.width()
+        height = self.height()
+        painter.setBrush(QColor(self.background_color))
+        painter.setPen(QColor(self.border_color))
+        painter.drawRoundedRect(0, 0, width, height, self.border_radius, self.border_radius)
+
+        font = QFont(self.font_family, self.font_size)
+        painter.setFont(font)
+        fm = QFontMetrics(font)
+        line_height = fm.height()
+        text_y = self.padding[0]
+        x = self.padding[3]
+        order = [chess.PAWN, chess.BISHOP, chess.KNIGHT, chess.ROOK, chess.QUEEN]
+        spacing = self.horizontal_item_spacing
+        separator_inset = self.horizontal_separator_gap // 2
+
+        def draw_group(
+            pieces: List[int],
+            color: str,
+            start_x: int,
+            row_y: int,
+            row_order: Optional[List[int]] = None,
+        ) -> int:
+            counts = Counter(pieces)
+            painter.setFont(font)
+            painter.setPen(self.white_text_color if color == "b" else self.black_text_color)
+            cursor = start_x
+            for piece_type in row_order or order:
+                count = counts.get(piece_type, 0)
+                letter = self.PIECE_LETTERS.get(piece_type, "?")
+                text = f"{letter}:" if count == 0 else f"{letter}:{count}"
+                slot = self._piece_slot_width(fm, piece_type)
+                painter.drawText(
+                    QRect(cursor, row_y, slot, line_height),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    text,
+                )
+                cursor += slot + spacing
+            return cursor - spacing
+
+        if self._horizontal_columns:
+            second_y = text_y + line_height + self.horizontal_row_spacing
+            draw_group(self._captured_by_white, "b", x, text_y, [chess.PAWN, chess.BISHOP, chess.KNIGHT])
+            draw_group(self._captured_by_white, "b", x, second_y, [chess.ROOK, chess.QUEEN])
+            column = self._capture_column_width(fm)
+            separator1 = x + column + separator_inset
+            painter.setPen(self.separator_color)
+            painter.drawLine(separator1, self.padding[0], separator1, height - self.padding[2])
+            black_x = separator1 + separator_inset
+            draw_group(self._captured_by_black, "w", black_x, text_y, [chess.PAWN, chess.BISHOP, chess.KNIGHT])
+            draw_group(self._captured_by_black, "w", black_x, second_y, [chess.ROOK, chess.QUEEN])
+            separator2 = black_x + column + separator_inset
+            painter.setPen(self.separator_color)
+            painter.drawLine(separator2, self.padding[0], separator2, height - self.padding[2])
+            score_x = separator2 + separator_inset
+            painter.setPen(self.difference_text_color)
+            painter.drawText(
+                QRect(
+                    score_x,
+                    text_y,
+                    max(1, width - score_x - self.padding[1]),
+                    line_height * 2 + self.horizontal_row_spacing,
+                ),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                self._difference_text(),
+            )
+            return
+
+        white_end = draw_group(self._captured_by_white, "b", x, text_y)
+        separator1 = white_end + separator_inset
+        painter.setPen(self.separator_color)
+        painter.drawLine(separator1, self.padding[0], separator1, height - self.padding[2])
+        black_start = separator1 + separator_inset
+        black_end = draw_group(self._captured_by_black, "w", black_start, text_y)
+        separator2 = black_end + separator_inset
+        painter.setPen(self.separator_color)
+        painter.drawLine(separator2, self.padding[0], separator2, height - self.padding[2])
+        score_x = separator2 + separator_inset
+        painter.setPen(self.difference_text_color)
+        painter.drawText(
+            QRect(score_x, text_y, max(1, width - score_x - self.padding[1]), line_height),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            self._difference_text(),
+        )
+
     def paintEvent(self, event) -> None:
         """Paint the material widget."""
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self._horizontal_attachment():
+            self._paint_horizontal(painter)
+            return
         
         width = self.widget_width
         height = self.widget_height
@@ -354,15 +548,15 @@ class MaterialWidget(QWidget):
         text_area_height = height - self.padding[0] - self.padding[2]  # top + bottom padding
         
         # Calculate spacing
-        spacing = 10  # Spacing between white and black piece sections
-        text_spacing = 6  # Spacing between piece labels
+        spacing = self.section_spacing
+        text_spacing = self.text_spacing
         
         # Fixed height for each side: 2 rows of text
         rows_per_side = 2
         fixed_side_height = rows_per_side * line_height + (rows_per_side - 1) * text_spacing
         
         # Consistent spacing unit for all gaps (between elements and separators)
-        spacing_unit = spacing // 2  # 5 pixels
+        spacing_unit = spacing // 2
         separator_thickness = 1  # 1 pixel line thickness
         
         def draw_pieces_in_rows(pieces: List[int], y_start: int, color: str, fixed_height: int) -> int:
@@ -464,16 +658,7 @@ class MaterialWidget(QWidget):
         
         # Draw material difference score
         painter.setFont(score_font)
-        material_diff = self._calculate_material_difference()
-        
-        if abs(material_diff) < 0.01:  # Essentially equal
-            diff_text = "Δ: 0.0"
-        elif material_diff > 0:
-            diff_text = f"Δ: +{material_diff:.1f}"
-        else:
-            diff_text = f"Δ: {material_diff:.1f}"
-        
         painter.setPen(self.difference_text_color)
         painter.drawText(QRect(text_area_x, diff_y, text_area_width, score_line_height), 
-                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, diff_text)
+                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, self._difference_text())
 

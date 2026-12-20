@@ -879,7 +879,15 @@
     "show_pv3_arrow": true,
     "show_annotations_layer": true,
     "enable_board_animations": true,
-    "game_info_center_mode": "center_in_view"
+    "game_info_center_mode": "center_in_view",
+    "lock_widget_layout": false,
+    "widget_layout": {
+      "evaluation_bar": {"side": "left", "align": "start", "order": 0},
+      "material_widget": {"side": "right", "align": "start", "order": 0},
+      "game_tags_widget": {"side": "right", "align": "start", "order": 1},
+      "turn_indicator": {"side": "right", "align": "end", "order": 0},
+      "castling_rights_widget": {"side": "right", "align": "end", "order": 1}
+    }
   },
   "game_tags": {
     "builtin_colors": {},

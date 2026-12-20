@@ -2,7 +2,9 @@
 
 import chess
 from PyQt6.QtCore import QObject, pyqtSignal
-from typing import Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
+
+from app.services.board_widget_layout import default_layout, normalize_layout
 
 # Import for type hints (avoid circular import)
 from typing import TYPE_CHECKING
@@ -47,6 +49,8 @@ class BoardModel(QObject):
     positional_plan_changed = pyqtSignal(object)  # Emitted when positional plan changes (PieceTrajectory or None)
     active_pv_plan_changed = pyqtSignal(int)  # Emitted when active PV plan changes (1, 2, 3, or 0 for none)
     hide_other_arrows_during_plan_exploration_changed = pyqtSignal(bool)  # Emitted when hide other arrows setting changes
+    widget_layout_changed = pyqtSignal()  # Emitted when board chrome widgets change side or order
+    widget_layout_lock_changed = pyqtSignal(bool)  # Emitted when chrome drag-and-drop is locked or unlocked
     
     def __init__(self, fen: Optional[str] = None) -> None:
         """Initialize the board model.
@@ -82,6 +86,8 @@ class BoardModel(QObject):
         self._positional_plans = []  # Track current positional plans (List[PieceTrajectory])
         self._active_pv_plan: int = 0  # Track which PV plan is active (0=none, 1=PV1, 2=PV2, 3=PV3)
         self._hide_other_arrows_during_plan_exploration: bool = False  # Track if other arrows should be hidden during plan exploration
+        self._widget_layout: Dict[str, Dict[str, Any]] = default_layout()
+        self._lock_widget_layout = False
     
     @property
     def board(self) -> chess.Board:
@@ -586,6 +592,38 @@ class BoardModel(QObject):
     def toggle_castling_rights_widget_visibility(self) -> None:
         """Toggle the visibility of the castling rights widget."""
         self.set_show_castling_rights_widget(not self._show_castling_rights_widget)
+
+    @property
+    def widget_layout(self) -> Dict[str, Dict[str, Any]]:
+        """Return a copy of the board chrome widget layout."""
+        return normalize_layout(self._widget_layout)
+
+    def set_widget_layout(self, layout: Any) -> None:
+        """Replace the board chrome widget layout."""
+        normalized = normalize_layout(layout)
+        if normalized != self._widget_layout:
+            self._widget_layout = normalized
+            self.widget_layout_changed.emit()
+
+    def reset_widget_layout(self) -> None:
+        """Restore the built-in board chrome widget layout."""
+        self.set_widget_layout(default_layout())
+
+    @property
+    def lock_widget_layout(self) -> bool:
+        """Return whether board chrome widget dragging is locked."""
+        return self._lock_widget_layout
+
+    def set_lock_widget_layout(self, locked: bool) -> None:
+        """Enable or disable dragging of board chrome widgets."""
+        locked = bool(locked)
+        if self._lock_widget_layout != locked:
+            self._lock_widget_layout = locked
+            self.widget_layout_lock_changed.emit(self._lock_widget_layout)
+
+    def toggle_lock_widget_layout(self) -> None:
+        """Toggle whether board chrome widgets can be dragged."""
+        self.set_lock_widget_layout(not self._lock_widget_layout)
     
     @property
     def last_move(self) -> Optional[chess.Move]:
