@@ -200,6 +200,7 @@ class EvaluationBarWidget(QWidget):
         self.config = config
         self._evaluation_model: Optional[EvaluationModel] = None
         self._is_flipped = False
+        self._horizontal = False
         
         # Animation state
         self._displayed_value: float = 0.0  # Currently displayed evaluation value
@@ -265,6 +266,10 @@ class EvaluationBarWidget(QWidget):
         
         # Named bar_width so it does not shadow QWidget.width().
         self.bar_width = int(eval_config.get("width", 30) or 30)
+        layout_cfg = board_config.get("widget_layout", {}) or {}
+        if not isinstance(layout_cfg, dict):
+            layout_cfg = {}
+        self.min_length = max(1, int(layout_cfg.get("min_stretch_size", 40) or 40))
         scale_max = eval_config.get("scale_max", 10.0)
         # Safety check: ensure scale_max is never 0 or negative to prevent division by zero
         if scale_max <= 0:
@@ -289,8 +294,7 @@ class EvaluationBarWidget(QWidget):
             self._division_marks_width = int(division_cfg.get("width", self._division_marks_width) or self._division_marks_width)
             self._division_marks_style = _pen_style_from_cfg(division_cfg.get("style"), self._division_marks_style)
         
-        # Set fixed width
-        self.setFixedWidth(self.bar_width)
+        self.set_orientation("vertical")
         
         # Setup animation timer
         self._animation_timer = QTimer(self)
@@ -299,8 +303,21 @@ class EvaluationBarWidget(QWidget):
     
     def _setup_ui(self) -> None:
         """Setup the widget UI."""
-        self.setMinimumSize(self.bar_width, 100)
-        self.setMaximumSize(self.bar_width, 16777215)  # Max height
+        self.set_orientation("horizontal" if self._horizontal else "vertical")
+
+    def set_orientation(self, orientation: str) -> None:
+        """Use a vertical bar on left/right sides, or a horizontal bar on top/bottom."""
+        horizontal = str(orientation).strip().lower() == "horizontal"
+        self._horizontal = horizontal
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        if horizontal:
+            self.setFixedHeight(self.bar_width)
+            self.setMinimumWidth(self.min_length)
+        else:
+            self.setFixedWidth(self.bar_width)
+            self.setMinimumHeight(self.min_length)
+        self.update()
     
     def set_evaluation_model(self, model: EvaluationModel) -> None:
         """Set the evaluation model to observe.
@@ -486,7 +503,6 @@ class EvaluationBarWidget(QWidget):
         rect = self.rect()
         width = rect.width()
         height = rect.height()
-        center_y = height / 2.0
         
         # Use animated displayed value
         eval_value = self._displayed_value
@@ -494,52 +510,65 @@ class EvaluationBarWidget(QWidget):
         # Safety check: ensure scale_max is never 0 to prevent division by zero
         if self.scale_max <= 0:
             self.scale_max = 10.0  # Use safe default
-        
-        # Calculate bar heights
-        # Positive = white advantage (top), negative = black advantage (bottom)
-        white_height = 0.0
-        black_height = 0.0
-        
-        if eval_value > 0:
-            # White advantage
-            white_height = (eval_value / self.scale_max) * center_y
-            black_height = 0.0
-        elif eval_value < 0:
-            # Black advantage
-            white_height = 0.0
-            black_height = (abs(eval_value) / self.scale_max) * center_y
+
+        if self._horizontal:
+            self._paint_horizontal(painter, width, height, eval_value)
         else:
-            # Equal position
-            white_height = 0.0
-            black_height = 0.0
-        
-        # Draw black bar (bottom half)
+            self._paint_vertical(painter, width, height, eval_value)
+
+    def _advantage_extent(self, eval_value: float, half_span: float) -> Tuple[float, float]:
+        """Return (white_extent, black_extent) from the center toward each side."""
+        if eval_value > 0:
+            return (eval_value / self.scale_max) * half_span, 0.0
+        if eval_value < 0:
+            return 0.0, (abs(eval_value) / self.scale_max) * half_span
+        return 0.0, 0.0
+
+    def _paint_vertical(self, painter: QPainter, width: int, height: int, eval_value: float) -> None:
+        """White advantage grows upward from the center."""
+        center_y = height / 2.0
+        white_height, black_height = self._advantage_extent(eval_value, center_y)
+
         if black_height > 0:
-            black_rect = QRectF(0, center_y, width, black_height)
-            painter.fillRect(black_rect, QBrush(self.black_color))
-        
-        # Draw white bar (top half)
+            painter.fillRect(QRectF(0, center_y, width, black_height), QBrush(self.black_color))
         if white_height > 0:
-            white_rect = QRectF(0, center_y - white_height, width, white_height)
-            painter.fillRect(white_rect, QBrush(self.white_color))
-        
-        # Draw center line
+            painter.fillRect(QRectF(0, center_y - white_height, width, white_height), QBrush(self.white_color))
+
         center_pen = QPen(self._center_line_color, self._center_line_width, self._center_line_style)
         painter.setPen(center_pen)
         painter.drawLine(0, int(center_y), width, int(center_y))
-        
-        # Draw division marks
+
         division_pen = QPen(self._division_marks_color, self._division_marks_width, self._division_marks_style)
         painter.setPen(division_pen)
-        
         for division in self.divisions:
-            # Positive division (white advantage)
             div_y = center_y - (division / self.scale_max) * center_y
             if div_y > 0:
                 painter.drawLine(0, int(div_y), width, int(div_y))
-            
-            # Negative division (black advantage)
             div_y = center_y + (division / self.scale_max) * center_y
             if div_y < height:
                 painter.drawLine(0, int(div_y), width, int(div_y))
+
+    def _paint_horizontal(self, painter: QPainter, width: int, height: int, eval_value: float) -> None:
+        """White advantage grows leftward from the center."""
+        center_x = width / 2.0
+        white_width, black_width = self._advantage_extent(eval_value, center_x)
+
+        if white_width > 0:
+            painter.fillRect(QRectF(center_x - white_width, 0, white_width, height), QBrush(self.white_color))
+        if black_width > 0:
+            painter.fillRect(QRectF(center_x, 0, black_width, height), QBrush(self.black_color))
+
+        center_pen = QPen(self._center_line_color, self._center_line_width, self._center_line_style)
+        painter.setPen(center_pen)
+        painter.drawLine(int(center_x), 0, int(center_x), height)
+
+        division_pen = QPen(self._division_marks_color, self._division_marks_width, self._division_marks_style)
+        painter.setPen(division_pen)
+        for division in self.divisions:
+            div_x = center_x - (division / self.scale_max) * center_x
+            if div_x > 0:
+                painter.drawLine(int(div_x), 0, int(div_x), height)
+            div_x = center_x + (division / self.scale_max) * center_x
+            if div_x < width:
+                painter.drawLine(int(div_x), 0, int(div_x), height)
 

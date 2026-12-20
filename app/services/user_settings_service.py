@@ -736,6 +736,7 @@ class UserSettingsService:
             "bestalternativemove_arrow_visibility_changed": "show_bestalternativemove_arrow",
             "move_classification_icons_visibility_changed": "show_move_classification_icons",
             "hide_other_arrows_during_plan_exploration_changed": "hide_other_arrows_during_plan_exploration",
+            "widget_layout_lock_changed": "lock_widget_layout",
         }
         for signal_name, key in signal_to_key.items():
             signal = getattr(board_model, signal_name, None)
@@ -760,6 +761,7 @@ class UserSettingsService:
             "bestalternativemove_arrow_visibility_changed": "show_bestalternativemove_arrow",
             "move_classification_icons_visibility_changed": "show_move_classification_icons",
             "hide_other_arrows_during_plan_exploration_changed": "hide_other_arrows_during_plan_exploration",
+            "widget_layout_lock_changed": "lock_widget_layout",
         }
         for signal_name in signal_to_key:
             signal = getattr(board_model, signal_name, None)
@@ -797,8 +799,8 @@ class UserSettingsService:
         """Update board visibility settings.
         
         Args:
-            visibility: Board visibility flags (booleans) and string keys such as
-                ``game_info_center_mode``.
+            visibility: Board visibility flags (booleans), string keys such as
+                ``game_info_center_mode``, and the ``widget_layout`` map.
         """
         model = self.get_model()
         current = model.get_board_visibility()

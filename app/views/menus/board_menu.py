@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PyQt6.QtGui import QAction, QActionGroup, QKeySequence
-from PyQt6.QtWidgets import QMenuBar
+from PyQt6.QtWidgets import QMenu, QMenuBar
 
 
 def setup_board_menu(mw, menu_bar: QMenuBar) -> None:
@@ -245,3 +245,15 @@ def setup_board_menu(mw, menu_bar: QMenuBar) -> None:
         gic_mode = "center_in_view"
     mw.game_info_center_in_view_action.setChecked(gic_mode == "center_in_view")
     mw.game_info_center_over_board_action.setChecked(gic_mode == "center_over_board")
+
+    board_menu.addSeparator()
+    mw.lock_widget_layout_action = QAction("Lock widget layout", mw)
+    mw.lock_widget_layout_action.setCheckable(True)
+    mw.lock_widget_layout_action.triggered.connect(mw.controller.toggle_lock_widget_layout)
+    board_menu.addAction(mw.lock_widget_layout_action)
+    board_model.widget_layout_lock_changed.connect(mw._on_widget_layout_lock_changed)
+    mw._update_lock_widget_layout_action_state(board_model.lock_widget_layout)
+
+    mw.reset_widget_layout_action = QAction("Reset widget layout", mw)
+    mw.reset_widget_layout_action.triggered.connect(mw.controller.reset_board_widget_layout)
+    board_menu.addAction(mw.reset_widget_layout_action)

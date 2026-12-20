@@ -193,6 +193,7 @@ class MainPanel(QWidget):
             model.game_tags_widget_visibility_changed,
             model.coordinates_visibility_changed,
             model.flip_state_changed,
+            model.widget_layout_changed,
         ):
             try:
                 sig.connect(self._update_game_info_center_margins)
@@ -206,6 +207,7 @@ class MainPanel(QWidget):
             model.game_tags_widget_visibility_changed,
             model.coordinates_visibility_changed,
             model.flip_state_changed,
+            model.widget_layout_changed,
         ):
             try:
                 sig.disconnect(self._update_game_info_center_margins)
