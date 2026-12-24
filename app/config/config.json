@@ -88,6 +88,19 @@
             "longest_think_tip": "Thought for {time}",
             "remaining_at_end": "Clock at end:"
           },
+          "time_economy": {
+            "title": "Time economy",
+            "white_legend_label": "White",
+            "black_legend_label": "Black",
+            "white_remaining_label": "White remaining",
+            "black_remaining_label": "Black remaining",
+            "y_tick_count": 5,
+            "y_axis_buffer_fraction": 0.1,
+            "y_axis_min_buffer_seconds": 5,
+            "y_axis_steps_seconds": [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600],
+            "start_label": "Start",
+            "move_label": "Move"
+          },
           "phase_analysis": {
             "opening_moves": 15,
             "endgame_moves": 10

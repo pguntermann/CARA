@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from app.services.clock_time_service import format_clock_time
 from app.services.game_summary_clock_service import (
     GameSummaryClock,
+    RemainingTimeSeries,
     SideClockSummary,
     critical_time_pressure_mark,
     longest_think_move_label,
@@ -367,6 +368,49 @@ class SummaryTextFormatter:
                     lines.append(f"     {missed_line}")
         
         return lines
+
+    @staticmethod
+    def format_time_economy(
+        series: RemainingTimeSeries,
+        white_name: str,
+        black_name: str,
+        config: Dict[str, Any],
+    ) -> List[str]:
+        """Format remaining-clock rows matching the Time economy chart."""
+        labels = config["ui"]["panels"]["detail"]["summary"]["time_economy"]
+        clock_cfg = config["clock_time"]
+        title = str(labels["title"])
+        lines = [title, "-" * len(title)]
+        lines.append(
+            f"{labels['move_label']:<8}{white_name:>12}{black_name:>12}"
+        )
+        white = dict(series.white)
+        black = dict(series.black)
+        plys = sorted(set(white) | set(black))
+        if 0 in plys:
+            lines.append(
+                f"{labels['start_label']:<8}"
+                f"{format_clock_time(white.get(0), clock_cfg):>12}"
+                f"{format_clock_time(black.get(0), clock_cfg):>12}"
+            )
+        last_ply = plys[-1] if plys else 0
+        for move in range(1, (last_ply + 1) // 2 + 1):
+            white_ply = move * 2 - 1
+            black_ply = move * 2
+            white_value = white.get(white_ply)
+            if white_value is None and white_ply - 1 in white:
+                white_value = white[white_ply - 1]
+            black_value = black.get(black_ply)
+            if black_value is None:
+                black_value = black.get(white_ply)
+            if white_value is None and black_value is None:
+                continue
+            lines.append(
+                f"{move:<8}"
+                f"{format_clock_time(white_value, clock_cfg):>12}"
+                f"{format_clock_time(black_value, clock_cfg):>12}"
+            )
+        return lines
     
     @staticmethod
     def format_section(
@@ -376,6 +420,7 @@ class SummaryTextFormatter:
         black_name: str,
         config: Optional[Dict[str, Any]] = None,
         clock: Optional[GameSummaryClock] = None,
+        time_series: Optional[RemainingTimeSeries] = None,
     ) -> str:
         """Format a specific section as text.
         
@@ -406,6 +451,15 @@ class SummaryTextFormatter:
             # Skip the header line from format_phase_analysis
             section_lines = SummaryTextFormatter.format_phase_analysis(summary, white_name, black_name)
             lines.extend(section_lines[2:])  # Skip "Phase Analysis" and "---------------"
+        elif (
+            time_series is not None
+            and config is not None
+            and section_name == str(config["ui"]["panels"]["detail"]["summary"]["time_economy"]["title"])
+        ):
+            section_lines = SummaryTextFormatter.format_time_economy(
+                time_series, white_name, black_name, config
+            )
+            lines.extend(section_lines[2:])
         elif section_name == "Game Highlights":
             # Skip the header line from format_game_highlights
             section_lines = SummaryTextFormatter.format_game_highlights(summary.highlights or [])
@@ -426,6 +480,7 @@ class SummaryTextFormatter:
         black_name: str,
         config: Optional[Dict[str, Any]] = None,
         clock: Optional[GameSummaryClock] = None,
+        time_series: Optional[RemainingTimeSeries] = None,
     ) -> str:
         """Format the full summary as text.
         
@@ -449,6 +504,13 @@ class SummaryTextFormatter:
         lines.append("")
         lines.extend(SummaryTextFormatter.format_phase_analysis(summary, white_name, black_name))
         lines.append("")
+        if time_series is not None and config is not None:
+            lines.extend(
+                SummaryTextFormatter.format_time_economy(
+                    time_series, white_name, black_name, config
+                )
+            )
+            lines.append("")
         if summary.highlights:
             lines.extend(SummaryTextFormatter.format_game_highlights(summary.highlights))
             lines.append("")

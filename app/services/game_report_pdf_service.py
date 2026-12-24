@@ -27,7 +27,9 @@ from app.models.moveslist_model import MoveData
 from app.services.clock_time_service import format_clock_time
 from app.services.game_summary_clock_service import (
     GameSummaryClock,
+    RemainingTimeSeries,
     build_game_summary_clock,
+    build_remaining_time_series,
     critical_time_pressure_mark,
     longest_think_move_label,
 )
@@ -41,6 +43,7 @@ from app.services.game_summary_service import (
     ply_to_fullmove,
 )
 from app.services.pdf_report_base import BasePDFReportService
+from app.utils.time_economy_chart_axis import remaining_time_axis_fraction, remaining_time_y_axis
 from app.views.widgets.mini_chessboard_widget import MiniChessBoardWidget
 
 _ASSESSMENT_SYMBOLS: Dict[str, str] = {
@@ -156,6 +159,8 @@ class GameReportPDFService(BasePDFReportService):
         self._include_symbols = bool(self._cfg.get("include_symbols", True))
         self._eval_chart_height = float(self._cfg.get("eval_chart_height", 110))
         self._accuracy_chart_height = float(self._cfg.get("accuracy_chart_height", 110))
+        self._time_economy_chart_height = float(self._cfg["time_economy_chart_height"])
+        self._time_economy_chart_padding = [float(value) for value in self._cfg["time_economy_chart_padding"]]
         self._pie_size = float(self._cfg.get("pie_size", 108))
         self._opening_repeat = str(
             config.get("resources", {}).get("opening_repeat_indicator", "*")
@@ -802,7 +807,9 @@ class GameReportPDFService(BasePDFReportService):
         y = content.top()
         y = self._draw_report_header(painter, content, y, game, white_name, black_name)
 
-        clock = build_game_summary_clock(game.pgn if game is not None else "")
+        pgn = game.pgn if game is not None else ""
+        clock = build_game_summary_clock(pgn)
+        time_series = build_remaining_time_series(pgn)
         y = self._draw_overview_card(
             painter, writer, content, y, summary, white_name, black_name, game, clock
         )
@@ -810,6 +817,7 @@ class GameReportPDFService(BasePDFReportService):
         y = self._draw_accuracy_chart(painter, writer, content, y, summary)
         y = self._draw_classification_table(painter, writer, content, y, summary, white_name, black_name)
         y = self._draw_phase_table(painter, writer, content, y, summary, white_name, black_name)
+        y = self._draw_time_economy_chart(painter, writer, content, y, time_series)
         y = self._draw_highlights_block(painter, writer, content, y, summary, moves)
         y = self._draw_critical_block(painter, writer, content, y, summary, white_name, black_name)
         return y
@@ -1265,6 +1273,131 @@ class GameReportPDFService(BasePDFReportService):
         )
         y += 14
         return self._draw_comparison_table(painter, content, y, white_name, black_name, rows)
+
+    def _draw_time_economy_chart(
+        self,
+        painter: QPainter,
+        writer: QPdfWriter,
+        content: QRectF,
+        y: float,
+        series: Optional[RemainingTimeSeries],
+    ) -> float:
+        """Draw White and Black remaining-clock lines when remaining time is available."""
+        if series is None:
+            return y
+
+        labels = self.config["ui"]["panels"]["detail"]["summary"]["time_economy"]
+        clock_cfg = self.config["clock_time"]
+        title = str(labels["title"])
+        chart_h = self._time_economy_chart_height
+        y = self._section_heading(painter, writer, content, y, title, keep_with=chart_h)
+
+        rect = QRectF(content.left(), y, content.width(), chart_h)
+        painter.setPen(QPen(self._accuracy_border, 0.8))
+        painter.setBrush(self._accuracy_bg)
+        painter.drawRoundedRect(rect, 4, 4)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        pad_l, pad_t, pad_r, pad_b = self._time_economy_chart_padding
+        white_data = list(series.white)
+        black_data = list(series.black)
+        values = [seconds for _ply, seconds in white_data]
+        values.extend(seconds for _ply, seconds in black_data)
+        y_min, y_max, ticks = remaining_time_y_axis(
+            values,
+            buffer_fraction=float(labels["y_axis_buffer_fraction"]),
+            min_buffer_seconds=float(labels["y_axis_min_buffer_seconds"]),
+            tick_count=int(labels["y_tick_count"]),
+            step_seconds=labels["y_axis_steps_seconds"],
+        )
+        max_ply = max(
+            [ply for ply, _ in white_data] + [ply for ply, _ in black_data],
+            default=1,
+        )
+        max_ply = max(1, max_ply)
+
+        painter.setFont(self._font_body)
+        fm = QFontMetrics(self._font_body)
+        widest = 0
+        for value in ticks:
+            widest = max(widest, fm.horizontalAdvance(format_clock_time(value, clock_cfg)))
+        label_gap = float(
+            self.config["ui"]["panels"]["detail"]["summary"]["time_economy_chart"]["y_axis_label_spacing"]
+        )
+        left = rect.left() + max(pad_l, float(widest) + label_gap)
+        top = rect.top() + pad_t + float(fm.height())
+        right = rect.right() - pad_r
+        bottom = rect.bottom() - pad_b
+        gw = max(1.0, right - left)
+        gh = max(1.0, bottom - top)
+
+        def x_for(ply: int) -> float:
+            return left + (float(ply) / float(max_ply)) * gw
+
+        def y_for(seconds: float) -> float:
+            return bottom - remaining_time_axis_fraction(seconds, y_min, y_max) * gh
+
+        painter.setPen(QPen(self._accuracy_grid, 0.7))
+        for value in ticks:
+            yy = y_for(value)
+            painter.drawLine(int(left), int(yy), int(right), int(yy))
+
+        def draw_series(data: List[Tuple[int, float]], color: QColor) -> None:
+            if not data:
+                return
+            painter.setPen(QPen(color, 1.6))
+            prev = None
+            for ply, seconds in data:
+                pt = (x_for(int(ply)), y_for(float(seconds)))
+                if prev is not None:
+                    painter.drawLine(int(prev[0]), int(prev[1]), int(pt[0]), int(pt[1]))
+                prev = pt
+
+        draw_series(black_data, self._accuracy_black_line)
+        draw_series(white_data, self._accuracy_white_line)
+
+        painter.setPen(self._accuracy_axis)
+        for value in ticks:
+            label = format_clock_time(value, clock_cfg)
+            yy = y_for(value)
+            tw = fm.horizontalAdvance(label)
+            painter.drawText(int(left - tw - label_gap), int(yy + fm.ascent() / 2), label)
+
+        last_move = ply_to_fullmove(max_ply)
+        for move in (1, max(1, last_move // 2), last_move):
+            ply = min(max_ply, move * 2)
+            xx = x_for(ply)
+            label = str(move)
+            tw = fm.horizontalAdvance(label)
+            painter.drawText(int(xx - tw / 2), int(bottom + fm.ascent() + 2), label)
+
+        white_label = str(labels["white_legend_label"])
+        black_label = str(labels["black_legend_label"])
+        legend_y = int(rect.top() + pad_t + fm.ascent())
+        chart_style = self.config["ui"]["panels"]["detail"]["summary"]["time_economy_chart"]
+        swatch = float(chart_style["legend_swatch"])
+        gap = float(chart_style["legend_gap"])
+        lx = int(
+            right
+            - swatch
+            - gap
+            - fm.horizontalAdvance(white_label)
+            - gap
+            - swatch
+            - gap
+            - fm.horizontalAdvance(black_label)
+        )
+        painter.setPen(QPen(self._accuracy_white_line, 1.6))
+        painter.drawLine(int(lx), legend_y - 3, int(lx + swatch), legend_y - 3)
+        painter.setPen(self._text)
+        painter.drawText(int(lx + swatch + gap), legend_y, white_label)
+        bx = lx + swatch + gap + fm.horizontalAdvance(white_label) + gap
+        painter.setPen(QPen(self._accuracy_black_line, 1.6))
+        painter.drawLine(int(bx), legend_y - 3, int(bx + swatch), legend_y - 3)
+        painter.setPen(self._text)
+        painter.drawText(int(bx + swatch + gap), legend_y, black_label)
+
+        return y + chart_h + 10
 
     def _draw_highlights_block(
         self,

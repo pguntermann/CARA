@@ -14,7 +14,10 @@ from PyQt6.QtWidgets import QApplication
 from app.config.config_loader import ConfigLoader
 from app.models.database_model import GameData
 from app.services.game_report_pdf_service import GameReportPDFService
-from app.services.game_summary_clock_service import build_game_summary_clock
+from app.services.game_summary_clock_service import (
+    build_game_summary_clock,
+    build_remaining_time_series,
+)
 from app.services.game_summary_service import GameSummary, PhaseStatistics, PlayerStatistics
 from app.utils.summary_text_formatter import SummaryTextFormatter
 
@@ -107,13 +110,36 @@ class TestGameSummaryClockExport(unittest.TestCase):
     def test_clipboard_text_includes_clock_figures(self) -> None:
         clock = build_game_summary_clock(_PGN)
         text = SummaryTextFormatter.format_full_summary(
-            _summary(), "Ada", "Ben", self._config, clock
+            _summary(),
+            "Ada",
+            "Ben",
+            self._config,
+            clock,
+            build_remaining_time_series(_PGN),
         )
         self.assertIn("Median move time:", text)
         self.assertIn("Longest think:", text)
         self.assertIn("1. e4", text)
         self.assertIn("1. ...e5", text)
         self.assertIn("Clock at end:", text)
+        self.assertIn("Time economy", text)
+        self.assertIn("4:50.0", text)
+        self.assertIn("4:40.0", text)
+
+    def test_clipboard_text_omits_time_economy_without_remaining_clock(self) -> None:
+        pgn = """[TimeControl "40/7200"]
+
+1. e4 {[%emt 0:00:04]} e5 {[%emt 0:00:06]} *
+"""
+        text = SummaryTextFormatter.format_full_summary(
+            _summary(),
+            "Ada",
+            "Ben",
+            self._config,
+            build_game_summary_clock(pgn),
+            build_remaining_time_series(pgn),
+        )
+        self.assertNotIn("Time economy", text)
 
     def test_pdf_report_writes_when_clock_data_is_present(self) -> None:
         game = GameData(1, white="Ada", black="Ben", result="*", pgn=_PGN)

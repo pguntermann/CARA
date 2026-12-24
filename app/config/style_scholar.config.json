@@ -1861,6 +1861,58 @@
             "current_move_line_width": 2,
             "hover_circle_radius": 6
           },
+          "time_economy_chart": {
+            "height": 170,
+            "background_color": {
+              "$ref": "$_COLOR_WHEAT_CREAM"
+            },
+            "grid_color": {
+              "$ref": "$_COLOR_GRID_PUTTY"
+            },
+            "white_line_color": {
+              "$ref": "$_COLOR_DEEP_TEAL"
+            },
+            "black_line_color": [
+              170,
+              95,
+              85
+            ],
+            "line_width": 2,
+            "font_family": {
+              "$ref": "$_FONT_FAMILY_PRIMARY"
+            },
+            "font_size": {
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
+            },
+            "min_font_size": 8,
+            "text_color": {
+              "$ref": "$_COLOR_COCOA_BROWN"
+            },
+            "axis_color": {
+              "$ref": "$_COLOR_AXIS_UMBER"
+            },
+            "padding": [
+              62,
+              18,
+              16,
+              36
+            ],
+            "min_label_spacing": 40,
+            "min_move_labels": 3,
+            "y_axis_label_spacing": 5,
+            "x_axis_label_spacing": 5,
+            "show_legend": true,
+            "legend_swatch": 12,
+            "legend_gap": 6,
+            "legend_pad": 6,
+            "current_move_line_color": [
+              255,
+              255,
+              0
+            ],
+            "current_move_line_width": 2,
+            "hover_circle_radius": 6
+          },
           "phase_accuracy_bar_chart": {
             "enabled": true,
             "height": 176,
@@ -2016,6 +2068,8 @@
             "include_symbols": true,
             "eval_chart_height": 110,
             "accuracy_chart_height": 110,
+            "time_economy_chart_height": 140,
+            "time_economy_chart_padding": [58, 12, 12, 20],
             "pie_size": 108,
             "pie_slice_border_width": 1.75,
             "fonts": {

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import unittest
 
-from app.services.game_summary_clock_service import build_game_summary_clock
+from app.services.game_summary_clock_service import (
+    build_game_summary_clock,
+    build_remaining_time_series,
+)
 
 
 _PGN = """[Event "Clock summary"]
@@ -86,3 +89,33 @@ class TestGameSummaryClockService(unittest.TestCase):
         self.assertEqual(clock.white.longest_think_seconds, 12.0)
         self.assertEqual(clock.white.longest_think_ply, 1)
         self.assertEqual(clock.white.longest_think_san, "e4")
+
+    def test_remaining_time_series_tracks_both_clocks(self) -> None:
+        series = build_remaining_time_series(_PGN)
+        self.assertIsNotNone(series)
+        assert series is not None
+        self.assertEqual(series.white[0], (0, 300.0))
+        self.assertEqual(series.black[0], (0, 300.0))
+        self.assertEqual(dict(series.white)[1], 290.0)
+        self.assertEqual(dict(series.black)[1], 300.0)
+        self.assertEqual(dict(series.white)[4], 260.0)
+        self.assertEqual(dict(series.black)[4], 270.0)
+
+    def test_remaining_time_series_reconstructs_from_elapsed_time(self) -> None:
+        pgn = """[TimeControl "300+2"]
+
+1. e4 {[%emt 0:00:04]} e5 {[%emt 0:00:06]} *
+"""
+        series = build_remaining_time_series(pgn)
+        self.assertIsNotNone(series)
+        assert series is not None
+        self.assertEqual(dict(series.white)[1], 298.0)
+        self.assertEqual(dict(series.black)[2], 296.0)
+
+    def test_remaining_time_series_is_absent_for_classical_elapsed_time(self) -> None:
+        pgn = """[TimeControl "40/7200"]
+
+1. e4 {[%emt 0:00:04]} e5 {[%emt 0:00:06]} *
+"""
+        self.assertIsNone(build_remaining_time_series(pgn))
+        self.assertIsNone(build_remaining_time_series("1. e4 e5 *"))

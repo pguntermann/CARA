@@ -43,6 +43,14 @@ class MoveClockContext:
     remaining_fraction: Optional[float]
 
 
+@dataclass(frozen=True)
+class RemainingTimeSeries:
+    """Remaining clock after each ply, for White and Black."""
+
+    white: Tuple[Tuple[int, float], ...]
+    black: Tuple[Tuple[int, float], ...]
+
+
 def build_game_summary_clock(pgn: str) -> Optional[GameSummaryClock]:
     """Build Game Summary clock data, or None when the PGN has no clock annotations."""
     walked = _walk_game_clocks(pgn)
@@ -55,6 +63,50 @@ def build_game_summary_clock(pgn: str) -> Optional[GameSummaryClock]:
         white=_side_summary(white_moves, white_remaining),
         black=_side_summary(black_moves, black_remaining),
     )
+
+
+def build_remaining_time_series(pgn: str) -> Optional[RemainingTimeSeries]:
+    """Remaining-clock series for both sides, or None when remaining time is unavailable."""
+    if not (pgn or "").strip():
+        return None
+    game = chess.pgn.read_game(io.StringIO(pgn))
+    if game is None:
+        return None
+    clock_data = parse_game_clocks_from_game(game)
+    if not clock_data.shows_remaining():
+        return None
+
+    time_control = str(game.headers.get("TimeControl", "") or "")
+    start = _starting_remaining(time_control, True, clock_data.has_clk)
+    clocks = {item.ply: item for item in clock_data.mainline_moves()}
+    if not clocks:
+        return None
+
+    white_remaining = start
+    black_remaining = start
+    white_points: List[Tuple[int, float]] = []
+    black_points: List[Tuple[int, float]] = []
+    if start is not None:
+        white_points.append((0, float(start)))
+        black_points.append((0, float(start)))
+
+    last_ply = max(_mainline_ply_count(game), max(clocks))
+    for ply in range(1, last_ply + 1):
+        clock = clocks.get(ply)
+        after = clock.clk_seconds if clock is not None else None
+        if ply % 2 == 1:
+            if after is not None:
+                white_remaining = after
+        elif after is not None:
+            black_remaining = after
+        if white_remaining is not None:
+            white_points.append((ply, float(white_remaining)))
+        if black_remaining is not None:
+            black_points.append((ply, float(black_remaining)))
+
+    if not white_points or not black_points:
+        return None
+    return RemainingTimeSeries(white=tuple(white_points), black=tuple(black_points))
 
 
 def move_clock_contexts(pgn: str) -> Dict[int, MoveClockContext]:
