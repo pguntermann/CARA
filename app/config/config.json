@@ -1,5 +1,5 @@
 {
-  "version": "2.9.4",
+  "version": "2.9.5",
   "clock_time": {
     "missing_value": "—",
     "remaining_label": "remaining",
@@ -97,7 +97,21 @@
             "y_tick_count": 5,
             "y_axis_buffer_fraction": 0.1,
             "y_axis_min_buffer_seconds": 5,
-            "y_axis_steps_seconds": [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600],
+            "y_axis_steps_seconds": [
+              1,
+              2,
+              5,
+              10,
+              15,
+              30,
+              60,
+              120,
+              300,
+              600,
+              900,
+              1800,
+              3600
+            ],
             "start_label": "Start",
             "move_label": "Move"
           },
@@ -377,7 +391,13 @@
             "progress_bins": 21,
             "show_bin_data_markers": true,
             "reverse_x": false,
-            "x_ticks": [0, 25, 50, 75, 100],
+            "x_ticks": [
+              0,
+              25,
+              50,
+              75,
+              100
+            ],
             "empty_text": "No data",
             "player_legend_label": "Player",
             "opponent_legend_label": "Opponents",
@@ -389,7 +409,13 @@
             "enabled": true,
             "show_bin_data_markers": true,
             "reverse_x": true,
-            "x_ticks": [100, 75, 50, 25, 0],
+            "x_ticks": [
+              100,
+              75,
+              50,
+              25,
+              0
+            ],
             "empty_text": "No data",
             "player_legend_label": "Player",
             "opponent_legend_label": "Opponents",
@@ -408,8 +434,8 @@
           },
           "clock_stats": {
             "remaining_bins": 21,
-            "comfortable_min_remaining_fraction": 0.30,
-            "low_min_remaining_fraction": 0.10,
+            "comfortable_min_remaining_fraction": 0.3,
+            "low_min_remaining_fraction": 0.1,
             "fast_move_max_seconds": 5,
             "long_think_min_seconds": 60,
             "min_games_with_clock": 1,
