@@ -31,6 +31,12 @@ class TestBoardWidgetLayout(unittest.TestCase):
         self.assertEqual(layout["material_widget"]["side"], "top")
         self.assertEqual(layout["material_widget"]["align"], "start")
         self.assertEqual(layout["turn_indicator"]["align"], "end")
+        self.assertEqual(layout["white_clock_widget"]["side"], "bottom")
+        self.assertEqual(layout["white_clock_widget"]["align"], "end")
+        self.assertEqual(layout["white_clock_widget"]["order"], 0)
+        self.assertEqual(layout["black_clock_widget"]["side"], "bottom")
+        self.assertEqual(layout["black_clock_widget"]["align"], "end")
+        self.assertEqual(layout["black_clock_widget"]["order"], 1)
         self.assertEqual(set(layout), set(DEFAULT_LAYOUT))
 
     def test_set_side_appends_and_reindexes_the_old_side(self) -> None:

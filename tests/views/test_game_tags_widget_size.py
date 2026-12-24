@@ -32,7 +32,9 @@ class TestGameTagsWidgetSize(unittest.TestCase):
         empty_w, empty_h = widget.measure_flow(widget.widget_width)
         self.assertEqual(empty_h, widget.minimum_content_extent())
         self.assertLess(empty_h, 120)
-        self.assertEqual(widget.preferred_along_size("right", 400), empty_h)
+        self.assertEqual(widget.preferred_along_size("right", 400), 0)
+        self.assertEqual(widget.preferred_cross_size("right", 22), 0)
+        self.assertEqual(widget.preferred_cross_size("top", 22), 0)
 
         widget._chips = [
             widget._make_chip("Brilliant", (80, 160, 90), managed=True),
@@ -247,6 +249,47 @@ class TestGameTagsWidgetSize(unittest.TestCase):
         model.set_lock_widget_layout(False)
         self.assertFalse(board._widget_layout_locked)
 
+    def test_empty_tags_reserve_board_space_only_after_chips_appear(self) -> None:
+        from app.services.board_widget_layout import place_widget
+
+        board = ChessBoardWidget(self.config, BoardModel(), EvaluationModel())
+        board.resize(900, 700)
+        board.show()
+        board.set_evaluation_bar_visible(False)
+        board.set_material_widget_visible(False)
+        board.set_game_tags_widget_visible(False)
+        board.set_castling_rights_widget_visible(False)
+        board.show_turn_indicator = False
+        board._reflow_chrome()
+        self.app.processEvents()
+        bare_group = board._board_group_edges()
+        bare_size = board._calculate_board_dimensions()["board_size"]
+
+        board.set_game_tags_widget_visible(True)
+        board.game_tags_widget._chips = []
+        for side in ("left", "right", "top", "bottom"):
+            layout = place_widget(board._board_model.widget_layout, "game_tags_widget", side, 0, "start")
+            board._board_model.set_widget_layout(layout)
+            board._reflow_chrome()
+            self.app.processEvents()
+            self.assertEqual(board._board_group_edges(), bare_group)
+            self.assertEqual(board._calculate_board_dimensions()["board_size"], bare_size)
+            self.assertEqual(board._chrome_side_reserves()[side], 0)
+            hit = board.game_tags_widget.geometry().center()
+            self.assertTrue(board._game_tags_context_hit(hit))
+
+        chip = board.game_tags_widget._make_chip("Brilliant", (80, 160, 90), managed=True)
+        chip.show()
+        board.game_tags_widget._chips = [chip]
+        board._board_model.set_widget_layout(
+            place_widget(board._board_model.widget_layout, "game_tags_widget", "right", 0, "start")
+        )
+        board._reflow_chrome()
+        self.app.processEvents()
+        self.assertGreater(board._chrome_side_reserves()["right"], 0)
+        self.assertLess(board._board_group_edges()[2], bare_group[2])
+        board.close()
+
     def test_empty_tags_do_not_shift_a_centered_top_widget(self) -> None:
         from app.services.board_widget_layout import place_widget
 
@@ -337,3 +380,36 @@ class TestGameTagsWidgetSize(unittest.TestCase):
         self.assertTrue(board._game_tags_context_hit(below))
         board_center = board.rect().center()
         self.assertFalse(board._game_tags_context_hit(board_center))
+
+    def test_drop_outline_matches_the_top_left_landing_slot(self) -> None:
+        from PyQt6.QtCore import QPoint
+        from app.services.board_widget_layout import place_widget
+
+        board = ChessBoardWidget(self.config, BoardModel(), EvaluationModel())
+        board.resize(900, 700)
+        board.show()
+        board.set_evaluation_bar_visible(True)
+        board.set_material_widget_visible(True)
+        board.set_game_tags_widget_visible(True)
+        board.set_castling_rights_widget_visible(True)
+        board._reflow_chrome()
+        self.app.processEvents()
+
+        group_left, group_top, _group_right, _group_bottom = board._board_group_edges()
+        board._chrome_drag_widget_id = "turn_indicator"
+        board._chrome_dragging = True
+        side, align, index = board._chrome_drop_target(QPoint(group_left + 8, max(2, group_top - 20)))
+        board._chrome_drop_side = side
+        board._chrome_drop_align = align
+        board._chrome_drop_index = index
+        preview = board._chrome_drop_preview_rect()
+        self.assertIsNotNone(preview)
+        self.assertEqual(side, "top")
+        self.assertEqual(align, "start")
+
+        board.set_widget_layout(place_widget(board._widget_layout, "turn_indicator", side, index, align))
+        self.app.processEvents()
+        landing = board._chrome_slots["turn_indicator"][1]
+        self.assertEqual(preview, landing)
+        new_group_left = board._board_group_edges()[0]
+        self.assertEqual(landing.left(), new_group_left)

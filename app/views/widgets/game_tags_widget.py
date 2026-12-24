@@ -44,7 +44,7 @@ class GameTagsWidget(QWidget):
         self._attachment_side = side_key
         self.setMinimumSize(0, 0)
         self.setMaximumSize(16777215, 16777215)
-        if side_key in ("left", "right"):
+        if side_key in ("left", "right") and self._chips:
             self.setFixedWidth(self.widget_width)
             if self.max_height and self.max_height > 0:
                 self.setMaximumHeight(self.max_height)
@@ -223,7 +223,7 @@ class GameTagsWidget(QWidget):
         max_along = max(1, int(max_along))
         side_key = str(side).strip().lower()
         if not self._chips:
-            return min(self.minimum_content_extent(), max_along)
+            return 0
         if side_key in ("left", "right"):
             _width, height = self.measure_flow(self.widget_width)
             if self.max_height and self.max_height > 0:
@@ -235,6 +235,8 @@ class GameTagsWidget(QWidget):
     def preferred_cross_size(self, side: str, along_size: int) -> int:
         """Preferred thickness for ``side`` after the packed length is known."""
         side_key = str(side).strip().lower()
+        if not self._chips:
+            return 0
         if side_key in ("left", "right"):
             return int(self.widget_width)
         _width, height = self.measure_flow(max(1, int(along_size)))

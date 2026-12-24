@@ -903,7 +903,7 @@
               0,
               0,
               10,
-              10
+              14
             ],
             "white_color": {
               "$ref": "$_COLOR_WHITE"
@@ -925,7 +925,7 @@
               0,
               0,
               0,
-              10
+              14
             ],
             "gap_to_turn_indicator": 12,
             "gone_text": "-",
@@ -1124,6 +1124,7 @@
           "evaluation_bar": {
             "width": 30,
             "padding_left": 40,
+            "padding_horizontal": 14,
             "colors": {
               "white": {
                 "$ref": "$_COLOR_WHITE"
@@ -1267,6 +1268,103 @@
               "label_offset": 14,
               "label_radius": 8
             }
+          },
+          "clock_widget": {
+            "padding": [
+              8,
+              10,
+              8,
+              14
+            ],
+            "inner_padding": [
+              6,
+              10,
+              6,
+              10
+            ],
+            "border_radius": 5,
+            "border_width": 1,
+            "active_border_width": 2,
+            "minimum_width": 72,
+            "minimum_height": 28,
+            "row_spacing": 2,
+            "column_spacing": 8,
+            "label_font_family": {
+              "$ref": "$_FONT_FAMILY_PRIMARY"
+            },
+            "label_font_size": {
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
+            },
+            "label_font_weight": "bold",
+            "clock_font_family": {
+              "$ref": "$_FONT_FAMILY_MONO"
+            },
+            "clock_font_size": {
+              "$ref": "$_FONT_SIZE_BASE_LARGE"
+            },
+            "clock_font_weight": "bold",
+            "emt_font_family": {
+              "$ref": "$_FONT_FAMILY_MONO"
+            },
+            "emt_font_size": {
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
+            },
+            "emt_font_weight": "normal",
+            "emt_label_font_family": {
+              "$ref": "$_FONT_FAMILY_PRIMARY"
+            },
+            "emt_label_font_size": 9,
+            "emt_label_font_weight": "bold",
+            "white_background_color": [
+              236,
+              236,
+              232
+            ],
+            "white_text_color": [
+              28,
+              28,
+              30
+            ],
+            "white_emt_color": [
+              80,
+              80,
+              86
+            ],
+            "white_border_color": [
+              170,
+              170,
+              168
+            ],
+            "white_active_border_color": [
+              92,
+              176,
+              255
+            ],
+            "black_background_color": [
+              28,
+              28,
+              32
+            ],
+            "black_text_color": [
+              236,
+              236,
+              232
+            ],
+            "black_emt_color": [
+              176,
+              176,
+              180
+            ],
+            "black_border_color": [
+              70,
+              70,
+              76
+            ],
+            "black_active_border_color": [
+              92,
+              176,
+              255
+            ]
           },
           "game_tags_widget": {
             "width": 170,
@@ -1664,7 +1762,8 @@
               150
             ],
             "critical_moment_line_width": 1,
-            "critical_moment_line_style": "dotted"
+            "critical_moment_line_style": "dotted",
+            "hover_circle_radius": 6
           },
 
           "accuracy_curve": {
@@ -1731,6 +1830,63 @@
             ],
             "current_move_line_width": 2,
             "hover_circle_radius": 6
+          },
+          "time_economy_chart": {
+            "height": 170,
+            "background_color": {
+              "$ref": "$_COLOR_BACKGROUND_SECONDARY"
+            },
+            "grid_color": {
+              "$ref": "$_COLOR_CHART_GRIDLINE"
+            },
+            "white_line_color": {
+              "$ref": "$_COLOR_CHART_LINE_MAIN"
+            },
+            "black_line_color": [
+              200,
+              130,
+              130
+            ],
+            "line_width": 2,
+            "font_family": {
+              "$ref": "$_FONT_FAMILY_PRIMARY"
+            },
+            "font_size": {
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
+            },
+            "min_font_size": 8,
+            "text_color": {
+              "$ref": "$_COLOR_TEXT_SECONDARY"
+            },
+            "axis_color": {
+              "$ref": "$_COLOR_CHART_AXIS"
+            },
+            "padding": [
+              62,
+              18,
+              16,
+              36
+            ],
+            "min_label_spacing": 40,
+            "min_move_labels": 3,
+            "y_axis_label_spacing": 5,
+            "x_axis_label_spacing": 5,
+            "show_legend": true,
+            "legend_swatch": 12,
+            "legend_gap": 6,
+            "legend_pad": 6,
+            "current_move_line_color": [
+              255,
+              255,
+              0
+            ],
+            "current_move_line_width": 2,
+            "hover_circle_radius": 6,
+            "phase_transition_line_color": {
+              "$ref": "$_COLOR_CHART_LINE_3"
+            },
+            "phase_transition_line_width": 2,
+            "phase_transition_line_style": "dashed"
           },
           "phase_accuracy_bar_chart": {
             "enabled": true,
@@ -1905,6 +2061,8 @@
             "include_symbols": true,
             "eval_chart_height": 110,
             "accuracy_chart_height": 110,
+            "time_economy_chart_height": 140,
+            "time_economy_chart_padding": [58, 12, 12, 20],
             "pie_size": 108,
             "pie_slice_border_width": 1.75,
             "fonts": {
@@ -2288,7 +2446,8 @@
             ],
             "section_spacing": 8,
             "grid_spacing": 5,
-            "row_spacing": 5
+            "row_spacing": 5,
+            "group_indent": 12
           },
           "player_selection": {
             "combo_minimum_width": 200,
@@ -2723,6 +2882,96 @@
             "y_axis_label_spacing": 5,
             "x_axis_label_spacing": 5,
             "bin_data_marker_radius": 3
+          },
+          "accuracy_vs_clock_chart": {
+            "height": 220,
+            "background_color": {
+              "$ref": "$_COLOR_BACKGROUND_SECONDARY"
+            },
+            "grid_color": {
+              "$ref": "$_COLOR_CHART_GRIDLINE"
+            },
+            "line_color": {
+              "$ref": "$_COLOR_CHART_LINE_2"
+            },
+            "opponent_line_color": [
+              200,
+              130,
+              130
+            ],
+            "line_style": "solid",
+            "opponent_line_style": "dashed",
+            "line_width": 2,
+            "font_family": {
+              "$ref": "$_FONT_FAMILY_PRIMARY"
+            },
+            "font_size": {
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
+            },
+            "text_color": {
+              "$ref": "$_COLOR_TEXT_SECONDARY"
+            },
+            "axis_color": {
+              "$ref": "$_COLOR_CHART_AXIS"
+            },
+            "padding": [
+              40,
+              20,
+              20,
+              40
+            ],
+            "min_grid_spacing": 30,
+            "min_grid_lines": 3,
+            "min_font_size": 8,
+            "font_size_calculation_divisor": 20,
+            "y_axis_label_spacing": 5,
+            "x_axis_label_spacing": 5,
+            "bin_data_marker_radius": 3
+          },
+          "time_pressure_chart": {
+            "height": 260,
+            "background_color": {
+              "$ref": "$_COLOR_BACKGROUND_SECONDARY"
+            },
+            "grid_color": {
+              "$ref": "$_COLOR_CHART_GRIDLINE"
+            },
+            "axis_color": {
+              "$ref": "$_COLOR_CHART_AXIS"
+            },
+            "text_color": {
+              "$ref": "$_COLOR_TEXT_SECONDARY"
+            },
+            "player_bar_color": {
+              "$ref": "$_COLOR_CHART_LINE_2"
+            },
+            "opponent_bar_color": [
+              200,
+              130,
+              130
+            ],
+            "font_family": {
+              "$ref": "$_FONT_FAMILY_PRIMARY"
+            },
+            "font_size": {
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
+            },
+            "padding": [
+              40,
+              28,
+              20,
+              40
+            ],
+            "min_font_size": 8,
+            "font_size_calculation_divisor": 20,
+            "y_axis_label_spacing": 5,
+            "x_axis_label_spacing": 5,
+            "bar_corner_radius": 3,
+            "group_gap_ratio": 0.28,
+            "bar_pair_gap_ratio": 0.12,
+            "legend_swatch": 10,
+            "legend_gap": 6,
+            "hover_dim_alpha": 90
           },
           "time_series": {
             "gap_compression_span_marker_color": [

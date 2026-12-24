@@ -10,6 +10,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 from app.models.game_model import GameModel
 from app.models.moveslist_model import MovesListModel, MoveData
+from app.services.game_summary_clock_service import annotate_summary_clock
 from app.services.game_summary_service import GameSummaryService, GameSummary, GameHighlight
 from app.services.logging_service import LoggingService
 
@@ -68,6 +69,10 @@ class GameSummaryController(QObject):
             if self._game_model and self._game_model.active_game:
                 game_result = self._game_model.active_game.result
             summary = self.summary_service.calculate_summary(moves, len(moves), game_result=game_result)
+            pgn = ""
+            if self._game_model and self._game_model.active_game:
+                pgn = str(self._game_model.active_game.pgn or "")
+            summary = annotate_summary_clock(summary, pgn, self.config)
         except Exception as e:
             # Avoid crashing the UI; surface a generic error state
             # Log the exception to console for debugging

@@ -45,14 +45,16 @@ from app.utils.themed_icon import themed_icon_from_svg, SVG_REGEX, SVG_ZOOM_IN, 
 from app.views.dialogs.regex_editor_dialog import edit_regex
 from app.views.style.line_edit import generate_line_edit_stylesheet
 from app.views.widgets.regex_syntax import RegexPatternLine, regex_token_colors
+from app.utils.player_stats_chart_axis import accuracy_axis_fraction, time_pressure_y_axis
 from app.views.detail_summary_view import PieChartWidget
-from typing import Callable, Dict, Any, Optional, List, Tuple, TYPE_CHECKING
+from typing import Callable, Dict, Any, Optional, List, Sequence, Tuple, TYPE_CHECKING
 from app.models.database_model import DatabaseModel
 
 from app.models.game_model import GameModel
 from app.controllers.game_controller import GameController
 from app.utils.font_utils import resolve_font_family, scale_font_size
 from app.services.player_stats_service import merged_player_stats_time_series_chart_cfg
+from app.views.widgets.hover_detail_popup import HoverDetailPopup, HoverDetailTip
 from app.views.widgets.kpi_explain_popup import (
     HoverableKpiValueLabel,
     KpiExplainPopup,
@@ -85,6 +87,9 @@ PLAYER_STATS_MENU_SECTIONS: List[Tuple[str, str]] = [
     ("move_accuracy", "Move accuracy"),
     ("performance_by_phase", "Performance by phase"),
     ("accuracy_vs_progress", "Avg. accuracy over game duration"),
+    ("clock_habits", "Clock habits"),
+    ("time_pressure", "Accuracy under time pressure"),
+    ("accuracy_vs_clock", "Accuracy over remaining clock"),
     ("accuracy_progression", "Accuracy progression"),
     ("move_quality_progression", "Move quality progression"),
     ("acpl_phase_progression", "ACPL progression by phase"),
@@ -405,16 +410,352 @@ class PhaseBarChartWidget(QWidget):
             )
 
 
+class TimePressureChartWidget(QWidget):
+    """Grouped bar chart of player and opponent accuracy across remaining-clock bands."""
+
+    def __init__(self, config: Dict[str, Any], parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.config = config
+        chart_config = config["ui"]["panels"]["detail"]["player_stats"]["time_pressure_chart"]
+        self._height = int(chart_config["height"])
+        self.background_color = QColor(*chart_config["background_color"])
+        self.grid_color = QColor(*chart_config["grid_color"])
+        self.axis_color = QColor(*chart_config["axis_color"])
+        self.text_color = QColor(*chart_config["text_color"])
+        self.player_bar_color = QColor(*chart_config["player_bar_color"])
+        self.opponent_bar_color = QColor(*chart_config["opponent_bar_color"])
+        self.padding = chart_config["padding"]
+        self.font_family = resolve_font_family(chart_config["font_family"])
+        self.font_size = int(scale_font_size(chart_config["font_size"]))
+        self.min_font_size = int(scale_font_size(chart_config["min_font_size"]))
+        self.font_size_calculation_divisor = chart_config["font_size_calculation_divisor"]
+        self.y_axis_label_spacing = chart_config["y_axis_label_spacing"]
+        self.x_axis_label_spacing = chart_config["x_axis_label_spacing"]
+        self._bar_corner_radius = float(chart_config["bar_corner_radius"])
+        self._group_gap_ratio = float(chart_config["group_gap_ratio"])
+        self._bar_pair_gap_ratio = float(chart_config["bar_pair_gap_ratio"])
+        self._legend_swatch = float(chart_config["legend_swatch"])
+        self._legend_gap = float(chart_config["legend_gap"])
+        self._hover_dim_alpha = int(chart_config["hover_dim_alpha"])
+        self._y_max = float(chart_config["y_max"])
+        self._y_axis_buffer = float(chart_config["y_axis_buffer"])
+        self._y_tick_count = int(chart_config["y_tick_count"])
+        self._empty_text = str(chart_config["empty_text"])
+        self._player_legend_label = str(chart_config["player_legend_label"])
+        self._opponent_legend_label = str(chart_config["opponent_legend_label"])
+        self._bands: List[Any] = []
+        self._hover_index: Optional[int] = None
+        self._hover_popup: Optional[HoverDetailPopup] = None
+        self._pending_hover_index: Optional[int] = None
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.timeout.connect(self._show_pending_hover_popup)
+        self.setFixedHeight(self._height)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMouseTracking(True)
+
+    def set_bands(self, bands: Sequence[Any]) -> None:
+        self._bands = list(bands)
+        self._hover_index = None
+        self.hide_hover_popup()
+        self.update()
+
+    def _y_axis(self) -> Tuple[float, float, List[float]]:
+        return time_pressure_y_axis(
+            self._bands,
+            y_max=self._y_max,
+            buffer=self._y_axis_buffer,
+            tick_count=self._y_tick_count,
+        )
+
+    def _bar_height(self, accuracy: float, plot_height: float, y_min: float, y_max: float) -> float:
+        return accuracy_axis_fraction(accuracy, y_min, y_max) * plot_height
+
+    def _legend_band_height(self, metrics: QFontMetrics) -> float:
+        return (metrics.height() * 2) + (self._legend_gap * 3)
+
+    def _plot_rect(self, legend_band: float = 0.0) -> Tuple[float, float, float, float]:
+        left = float(self.padding[0])
+        top = float(self.padding[1]) + legend_band
+        right = float(self.width() - self.padding[2])
+        bottom = float(self.height() - self.padding[3])
+        return left, top, right, bottom
+
+    def _band_index_at(self, x: float) -> Optional[int]:
+        layout = self._bar_layout()
+        if layout is None:
+            return None
+        left, _top, right, _bottom, _plot_width, _plot_height, group_width, *_rest = layout
+        if x < left or x > right or group_width <= 0:
+            return None
+        index = int((x - left) / group_width)
+        if 0 <= index < len(self._bands):
+            return index
+        return None
+
+    def _format_metric(self, value: Optional[float], suffix: str) -> str:
+        missing = str(self.config["clock_time"]["missing_value"])
+        if value is None:
+            return missing
+        return f"{value:.1f}{suffix}"
+
+    def _hover_tip(self, band: Any) -> HoverDetailTip:
+        labels = self.config["ui"]["panels"]["detail"]["player_stats"]["clock_stats"]["labels"]
+        return HoverDetailTip(
+            title=str(band.label),
+            details=(
+                (self._player_legend_label, self._format_metric(band.accuracy, "%")),
+                (self._opponent_legend_label, self._format_metric(band.opponent_accuracy, "%")),
+                (str(labels["moves"]), str(band.moves)),
+                (str(labels["average_cpl"]), self._format_metric(band.average_cpl, "")),
+                (str(labels["blunder_rate"]), self._format_metric(band.blunder_rate, "%")),
+            ),
+        )
+
+    def _ensure_hover_popup(self) -> HoverDetailPopup:
+        popup = self._hover_popup
+        if popup is None:
+            popup = HoverDetailPopup(self.config, self)
+            self._hover_popup = popup
+        return popup
+
+    def hide_hover_popup(self) -> None:
+        self._hover_timer.stop()
+        self._pending_hover_index = None
+        popup = self._hover_popup
+        if popup is not None:
+            popup.hide_for(self)
+
+    def _show_pending_hover_popup(self) -> None:
+        index = self._pending_hover_index
+        if index is None or index != self._hover_index or not self.underMouse():
+            return
+        self._present_hover_popup(index)
+
+    def _present_hover_popup(self, index: int) -> None:
+        if index < 0 or index >= len(self._bands):
+            return
+        anchor = self._band_anchor_rect(index)
+        if anchor.isEmpty():
+            return
+        top_left = self.mapToGlobal(anchor.topLeft())
+        self._ensure_hover_popup().present_at(
+            QRect(top_left, anchor.size()),
+            self._hover_tip(self._bands[index]),
+            owner=self,
+        )
+
+    def _band_anchor_rect(self, index: int) -> QRect:
+        layout = self._bar_layout()
+        if layout is None or index < 0 or index >= len(self._bands):
+            return QRect()
+        left, top, _right, bottom, _plot_width, plot_height, group_width, group_gap, usable, _pair_gap, _bar_width = layout
+        band = self._bands[index]
+        y_min, y_max, _ticks = self._y_axis()
+        group_left = left + index * group_width + group_gap / 2.0
+        tops = []
+        for accuracy in (band.accuracy, band.opponent_accuracy):
+            if accuracy is None:
+                continue
+            height = self._bar_height(float(accuracy), plot_height, y_min, y_max)
+            tops.append(bottom - height)
+        anchor_top = min(tops) if tops else top
+        return QRect(
+            int(round(group_left)),
+            int(round(anchor_top)),
+            max(1, int(round(usable))),
+            max(1, int(round(bottom - anchor_top))),
+        )
+
+    def _bar_layout(
+        self,
+    ) -> Optional[Tuple[float, float, float, float, float, float, float, float, float, float, float]]:
+        if not self._bands:
+            return None
+        metrics = QFontMetrics(QFont(self.font_family, self.font_size))
+        left, top, right, bottom = self._plot_rect(self._legend_band_height(metrics))
+        plot_width = right - left
+        plot_height = bottom - top
+        if plot_width <= 0 or plot_height <= 0:
+            return None
+        group_width = plot_width / len(self._bands)
+        group_gap = group_width * self._group_gap_ratio
+        usable = max(0.0, group_width - group_gap)
+        pair_gap = usable * self._bar_pair_gap_ratio
+        bar_width = max(0.0, (usable - pair_gap) / 2.0)
+        return left, top, right, bottom, plot_width, plot_height, group_width, group_gap, usable, pair_gap, bar_width
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        super().mouseMoveEvent(event)
+        index = self._band_index_at(event.position().x())
+        changed = index != self._hover_index
+        self._hover_index = index
+        if index is None:
+            self.hide_hover_popup()
+        elif changed:
+            popup = self._hover_popup
+            if popup is not None and popup.owns(self):
+                self._hover_timer.stop()
+                self._pending_hover_index = None
+                self._present_hover_popup(index)
+            else:
+                self._pending_hover_index = index
+                delay = self._ensure_hover_popup().hover_delay_ms
+                if delay <= 0:
+                    self._show_pending_hover_popup()
+                else:
+                    self._hover_timer.start(delay)
+        if changed:
+            self.update()
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._hover_index = None
+        self.hide_hover_popup()
+        self.update()
+        super().leaveEvent(event)
+
+    def hideEvent(self, event: QEvent) -> None:
+        self.hide_hover_popup()
+        super().hideEvent(event)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), self.background_color)
+        if not self._bands:
+            painter.setPen(self.text_color)
+            painter.setFont(QFont(self.font_family, self.font_size))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._empty_text)
+            return
+
+        layout = self._bar_layout()
+        if layout is None:
+            return
+        left, top, right, bottom, plot_width, plot_height, group_width, group_gap, usable, pair_gap, bar_width = layout
+        adaptive = max(
+            self.min_font_size,
+            min(self.font_size, int(plot_height / self.font_size_calculation_divisor)),
+        )
+        font = QFont(self.font_family, adaptive)
+        painter.setFont(font)
+        metrics = QFontMetrics(font)
+
+        y_min, y_max, y_ticks = self._y_axis()
+        painter.setPen(QPen(self.grid_color, 1))
+        for tick in y_ticks:
+            y = bottom - accuracy_axis_fraction(tick, y_min, y_max) * plot_height
+            painter.drawLine(int(left), int(y), int(right), int(y))
+            label = f"{tick:.0f}%"
+            painter.setPen(self.text_color)
+            painter.drawText(
+                int(left - metrics.horizontalAdvance(label) - self.y_axis_label_spacing),
+                int(y + metrics.height() / 2),
+                label,
+            )
+            painter.setPen(QPen(self.grid_color, 1))
+
+        painter.setPen(self.axis_color)
+        painter.drawLine(int(left), int(top), int(left), int(bottom))
+        painter.drawLine(int(left), int(bottom), int(right), int(bottom))
+
+        for index, band in enumerate(self._bands):
+            group_left = left + index * group_width + group_gap / 2.0
+            player_x = group_left
+            opponent_x = group_left + bar_width + pair_gap
+            dimmed = self._hover_index is not None and self._hover_index != index
+            player_color = QColor(self.player_bar_color)
+            opponent_color = QColor(self.opponent_bar_color)
+            label_color = QColor(self.text_color)
+            if dimmed:
+                player_color.setAlpha(self._hover_dim_alpha)
+                opponent_color.setAlpha(self._hover_dim_alpha)
+                label_color.setAlpha(self._hover_dim_alpha)
+            self._draw_bar(painter, player_x, bar_width, band.accuracy, bottom, plot_height, player_color, y_min, y_max)
+            self._draw_bar(
+                painter,
+                opponent_x,
+                bar_width,
+                band.opponent_accuracy,
+                bottom,
+                plot_height,
+                opponent_color,
+                y_min,
+                y_max,
+            )
+            painter.setPen(label_color)
+            label = str(band.label)
+            label_width = metrics.horizontalAdvance(label)
+            painter.drawText(
+                int(group_left + usable / 2.0 - label_width / 2.0),
+                int(bottom + metrics.height() + self.x_axis_label_spacing),
+                label,
+            )
+
+        legend_right = right
+        legend_y = float(self.padding[1])
+        self._draw_legend_item(painter, legend_right, legend_y, self.player_bar_color, self._player_legend_label, metrics)
+        self._draw_legend_item(
+            painter,
+            legend_right,
+            legend_y + metrics.height() + self._legend_gap,
+            self.opponent_bar_color,
+            self._opponent_legend_label,
+            metrics,
+        )
+
+    def _draw_bar(
+        self,
+        painter: QPainter,
+        x: float,
+        width: float,
+        accuracy: Optional[float],
+        bottom: float,
+        plot_height: float,
+        color: QColor,
+        y_min: float,
+        y_max: float,
+    ) -> None:
+        if accuracy is None or width <= 0:
+            return
+        height = self._bar_height(float(accuracy), plot_height, y_min, y_max)
+        rect = QRectF(x, bottom - height, width, height)
+        painter.setPen(QPen(color, 1))
+        painter.setBrush(QBrush(color))
+        painter.drawRoundedRect(rect, self._bar_corner_radius, self._bar_corner_radius)
+
+    def _draw_legend_item(
+        self,
+        painter: QPainter,
+        right: float,
+        y: float,
+        color: QColor,
+        label: str,
+        metrics: QFontMetrics,
+    ) -> None:
+        label_width = metrics.horizontalAdvance(label)
+        x = right - label_width - self._legend_swatch - self._legend_gap
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(color))
+        painter.drawRect(QRectF(x, y, self._legend_swatch, self._legend_swatch))
+        painter.setPen(self.text_color)
+        painter.drawText(int(x + self._legend_swatch + self._legend_gap), int(y + metrics.ascent()), label)
+
+
 class AccuracyVsProgressChartWidget(QWidget):
     """Line chart: X = game progress 0-100%, Y = running accuracy (0-100%), averaged across games. Styled like evaluation graph; no phase shading."""
 
-    def __init__(self, config: Dict[str, Any], parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        config: Dict[str, Any],
+        parent: Optional[QWidget] = None,
+        chart_config_key: str = "accuracy_vs_progress_chart",
+    ) -> None:
         super().__init__(parent)
         self.config = config
         ui_config = config.get('ui', {})
         panel_config = ui_config.get('panels', {}).get('detail', {})
         player_stats_config = panel_config.get('player_stats', {})
-        chart_config = player_stats_config.get('accuracy_vs_progress_chart', {})
+        chart_config = player_stats_config[chart_config_key]
 
         self._height = int(chart_config.get('height', 200))
         self.background_color = QColor(*chart_config.get('background_color', [30, 30, 35]))
@@ -435,6 +776,14 @@ class AccuracyVsProgressChartWidget(QWidget):
         self.min_grid_lines = chart_config.get('min_grid_lines', 3)
         self.y_axis_label_spacing = chart_config.get('y_axis_label_spacing', 5)
         self.x_axis_label_spacing = chart_config.get('x_axis_label_spacing', 5)
+        self._reverse_x = bool(chart_config["reverse_x"])
+        self._x_ticks = [float(value) for value in chart_config["x_ticks"]]
+        self._empty_text = str(chart_config["empty_text"])
+        self._player_legend_label = str(chart_config["player_legend_label"])
+        self._opponent_legend_label = str(chart_config["opponent_legend_label"])
+        self._hover_player_template = str(chart_config["hover_player_template"])
+        self._hover_opponent_template = str(chart_config["hover_opponent_template"])
+        self._hover_single_template = str(chart_config["hover_single_template"])
 
         self._data: List[Tuple[float, float]] = []  # (progress_pct, accuracy)
         self._data_opponent: List[Tuple[float, float]] = []  # (progress_pct, accuracy) for opponents' average
@@ -519,7 +868,7 @@ class AccuracyVsProgressChartWidget(QWidget):
             painter.setPen(self.text_color)
             font = QFont(self.font_family, self.font_size)
             painter.setFont(font)
-            painter.drawText(QRect(0, 0, width, height), Qt.AlignmentFlag.AlignCenter, "No data")
+            painter.drawText(QRect(0, 0, width, height), Qt.AlignmentFlag.AlignCenter, self._empty_text)
             return
 
         left = self.padding[0]
@@ -542,9 +891,9 @@ class AccuracyVsProgressChartWidget(QWidget):
             y = bottom - ((acc - min_acc) / acc_range * graph_height) if acc_range > 0 else bottom
             painter.drawLine(int(left), int(y), int(right), int(y))
 
-        # Grid: vertical lines at key progress points (0%, 25%, 50%, 75%, 100%)
-        for pct in [0, 25, 50, 75, 100]:
-            x = left + (pct / 100.0 * graph_width)
+        # Grid: vertical lines at configured x ticks
+        for pct in self._x_ticks:
+            x = self._x_for_value(pct, left, graph_width)
             painter.drawLine(int(x), int(top), int(x), int(bottom))
 
         # Axis labels
@@ -561,10 +910,10 @@ class AccuracyVsProgressChartWidget(QWidget):
             label_width = fm.horizontalAdvance(label)
             painter.drawText(int(left - label_width - self.y_axis_label_spacing), int(y + fm.height() / 2), label)
 
-        # X-axis labels (progress 0%, 25%, 50%, 75%, 100%)
-        for pct in [0, 25, 50, 75, 100]:
-            x = left + (pct / 100.0 * graph_width)
-            label = f"{pct}%"
+        # X-axis labels
+        for pct in self._x_ticks:
+            x = self._x_for_value(pct, left, graph_width)
+            label = f"{pct:.0f}%"
             label_width = fm.horizontalAdvance(label)
             painter.drawText(int(x - label_width / 2), int(bottom + fm.height() + self.x_axis_label_spacing), label)
 
@@ -573,7 +922,7 @@ class AccuracyVsProgressChartWidget(QWidget):
             sorted_opp = sorted(self._data_opponent, key=lambda x: x[0])
             points_opp: List[QPointF] = []
             for pct, acc in sorted_opp:
-                x = left + (pct / 100.0 * graph_width)
+                x = self._x_for_value(pct, left, graph_width)
                 y = bottom - ((acc - min_acc) / acc_range * graph_height)
                 y = max(top, min(bottom, y))
                 points_opp.append(QPointF(x, y))
@@ -594,7 +943,7 @@ class AccuracyVsProgressChartWidget(QWidget):
         sorted_data = sorted(self._data, key=lambda x: x[0])
         points: List[QPointF] = []
         for pct, acc in sorted_data:
-            x = left + (pct / 100.0 * graph_width)
+            x = self._x_for_value(pct, left, graph_width)
             y = bottom - ((acc - min_acc) / acc_range * graph_height) if acc_range > 0 else bottom
             y = max(top, min(bottom, y))
             points.append(QPointF(x, y))
@@ -621,14 +970,14 @@ class AccuracyVsProgressChartWidget(QWidget):
             painter.setPen(pen_leg)
             painter.drawLine(int(legend_x), int(legend_y + 4), int(legend_x + 20), int(legend_y + 4))
             painter.setPen(self.text_color)
-            painter.drawText(int(legend_x + 24), int(legend_y + fm.height()), "Player")
+            painter.drawText(int(legend_x + 24), int(legend_y + fm.height()), self._player_legend_label)
             legend_y += fm.height() + 2
             pen_opp_leg = QPen(self.opponent_line_color, 2)
             pen_opp_leg.setStyle(self._opponent_line_style)
             painter.setPen(pen_opp_leg)
             painter.drawLine(int(legend_x), int(legend_y + 4), int(legend_x + 20), int(legend_y + 4))
             painter.setPen(self.text_color)
-            painter.drawText(int(legend_x + 24), int(legend_y + fm.height()), "Opponents")
+            painter.drawText(int(legend_x + 24), int(legend_y + fm.height()), self._opponent_legend_label)
 
         # Hover indicator: circle and tooltip text are driven by mouseMoveEvent/leaveEvent
         if self._hover_pixel is not None and self._hover_data is not None:
@@ -637,6 +986,12 @@ class AccuracyVsProgressChartWidget(QWidget):
             painter.setPen(hover_pen)
             painter.setBrush(QBrush(self.background_color))
             painter.drawEllipse(self._hover_pixel, self._hover_circle_radius, self._hover_circle_radius)
+
+    def _x_for_value(self, value: float, left: float, graph_width: float) -> float:
+        fraction = float(value) / 100.0
+        if self._reverse_x:
+            fraction = 1.0 - fraction
+        return left + fraction * graph_width
 
     def _graph_bounds(self) -> Tuple[float, float, float, float, float, float]:
         """Return (left, top, right, bottom, graph_width, graph_height) in widget coordinates."""
@@ -654,7 +1009,7 @@ class AccuracyVsProgressChartWidget(QWidget):
         if min_acc is None or max_acc is None:
             min_acc, max_acc = self._accuracy_range()
         acc_range = max_acc - min_acc
-        x = left + (progress / 100.0 * graph_width)
+        x = self._x_for_value(progress, left, graph_width)
         y = bottom - ((accuracy - min_acc) / acc_range * graph_height) if acc_range > 0 else bottom
         return QPointF(x, y)
 
@@ -664,7 +1019,8 @@ class AccuracyVsProgressChartWidget(QWidget):
         if min_acc is None or max_acc is None:
             min_acc, max_acc = self._accuracy_range()
         acc_range = max_acc - min_acc
-        progress = (x - left) / graph_width * 100.0 if graph_width > 0 else 0.0
+        fraction = (x - left) / graph_width if graph_width > 0 else 0.0
+        progress = (1.0 - fraction) * 100.0 if self._reverse_x else fraction * 100.0
         accuracy = (bottom - y) / graph_height * acc_range + min_acc if graph_height > 0 else min_acc
         progress = max(0.0, min(100.0, progress))
         return progress, accuracy
@@ -730,9 +1086,13 @@ class AccuracyVsProgressChartWidget(QWidget):
             self._hover_data_opponent = self._opponent_accuracy_at_progress(progress)
             self._hover_pixel = best_pixel
             if self._hover_data_opponent is not None:
-                tip = f"Player: {accuracy:.1f}% at {progress:.1f}% game progress\nOpponents: {self._hover_data_opponent:.1f}%"
+                tip = (
+                    self._hover_player_template.format(accuracy=f"{accuracy:.1f}", x=f"{progress:.1f}")
+                    + "\n"
+                    + self._hover_opponent_template.format(accuracy=f"{self._hover_data_opponent:.1f}")
+                )
             else:
-                tip = f"{accuracy:.1f}% accuracy at {progress:.1f}% game progress"
+                tip = self._hover_single_template.format(accuracy=f"{accuracy:.1f}", x=f"{progress:.1f}")
             QToolTip.showText(event.globalPosition().toPoint(), tip, self, QRect(), 3000)
         else:
             self._hover_data = None
@@ -2720,6 +3080,7 @@ class DetailPlayerStatsView(QWidget):
         self._on_open_brilliant_moves_in_search_results: Optional[Callable[[], None]] = None
         self._on_open_misses_in_search_results: Optional[Callable[[], None]] = None
         self._on_open_blunders_in_search_results: Optional[Callable[[], None]] = None
+        self._on_open_pressure_blunders_in_search_results: Optional[Callable[[], None]] = None
 
         self.current_stats: Optional["AggregatedPlayerStats"] = None
         self.current_patterns: List["ErrorPattern"] = []
@@ -3035,8 +3396,9 @@ class DetailPlayerStatsView(QWidget):
         self.scroll_area.setWidget(self.content_widget)
         layout.addWidget(self.scroll_area)
         self._kpi_explain_popup: Optional[KpiExplainPopup] = None
-        self.scroll_area.verticalScrollBar().valueChanged.connect(self._hide_kpi_explain_popup)
-        self.scroll_area.horizontalScrollBar().valueChanged.connect(self._hide_kpi_explain_popup)
+        self._time_pressure_chart: Optional[TimePressureChartWidget] = None
+        self.scroll_area.verticalScrollBar().valueChanged.connect(self._hide_hover_popups)
+        self.scroll_area.horizontalScrollBar().valueChanged.connect(self._hide_hover_popups)
         
         # Install event filter on scroll area to monitor width changes
         self.scroll_area.installEventFilter(self)
@@ -3581,6 +3943,22 @@ class DetailPlayerStatsView(QWidget):
             is not None
         )
 
+    def _should_show_clock_unavailability_hint(self, stats: "AggregatedPlayerStats") -> bool:
+        """True when a clock section is enabled but the selected games have no usable clock data."""
+        if not stats or not getattr(stats, "analyzed_games", 0):
+            return False
+        clock_stats = getattr(stats, "clock_stats", None)
+        min_games = int(self.player_stats_config["clock_stats"]["min_games_with_clock"])
+        if clock_stats is not None and clock_stats.games_with_clock >= min_games:
+            return False
+        from app.services.user_settings_service import UserSettingsService
+
+        visibility = UserSettingsService.get_instance().get_model().get_player_stats_section_visibility()
+        for section_id in ("clock_habits", "time_pressure", "accuracy_vs_clock"):
+            if visibility.get(section_id, True):
+                return True
+        return False
+
     def _should_show_time_trends_unavailability_hint(self, stats: "AggregatedPlayerStats") -> bool:
         """True when analyzed games exist but a date-based section is enabled yet has nothing to show."""
         if not stats or not getattr(stats, "analyzed_games", 0):
@@ -3611,6 +3989,10 @@ class DetailPlayerStatsView(QWidget):
             and self._any_player_stats_section_wrapper_visible()
         ):
             parts.append(section_txt)
+        if self.current_stats and self._should_show_clock_unavailability_hint(self.current_stats):
+            msg = str(self.player_stats_config["clock_stats"]["unavailable_message"]).strip()
+            if msg:
+                parts.append(msg)
         if self.current_stats and self._should_show_time_trends_unavailability_hint(self.current_stats):
             msg = self.player_stats_config.get(
                 "time_trends_unavailability_message",
@@ -3700,7 +4082,8 @@ class DetailPlayerStatsView(QWidget):
         Keeps the player selection section visible.
         Also removes spacing items to prevent accumulation.
         """
-        self._hide_kpi_explain_popup()
+        self._hide_hover_popups()
+        self._time_pressure_chart = None
         self._player_stats_section_wrappers.clear()
         self._player_stats_section_spacers.clear()
         self._player_stats_visibility_hint_label = None
@@ -4020,6 +4403,55 @@ class DetailPlayerStatsView(QWidget):
                 progress_chart,
                 section_spacing_val,
             )
+
+        clock_stats = getattr(stats, "clock_stats", None)
+        clock_cfg = player_stats_config["clock_stats"]
+        min_clock_games = int(clock_cfg["min_games_with_clock"])
+        if clock_stats is not None and clock_stats.games_with_clock >= min_clock_games:
+            habits_widget = self._create_clock_habits_widget(
+                clock_stats, text_color, header_text_color, label_font, value_font,
+                section_bg_color, border_color, widgets_config,
+            )
+            habits_widget.setProperty("section_name", "Clock habits")
+            self._add_player_stats_section(
+                "clock_habits", "Clock habits", header_font, header_text_color, habits_widget, section_spacing_val
+            )
+            pressure_chart_cfg = player_stats_config["time_pressure_chart"]
+            if (
+                pressure_chart_cfg["enabled"]
+                and clock_stats.games_with_remaining >= min_clock_games
+                and clock_stats.pressure_bands
+            ):
+                pressure_widget = TimePressureChartWidget(self.config)
+                pressure_widget.set_bands(clock_stats.pressure_bands)
+                pressure_widget.setProperty("section_name", "Accuracy under time pressure")
+                self._time_pressure_chart = pressure_widget
+                self._add_player_stats_section(
+                    "time_pressure",
+                    "Accuracy under time pressure",
+                    header_font,
+                    header_text_color,
+                    pressure_widget,
+                    section_spacing_val,
+                )
+            clock_chart_cfg = player_stats_config["accuracy_vs_clock_chart"]
+            if clock_chart_cfg["enabled"] and clock_stats.accuracy_by_remaining:
+                clock_chart = AccuracyVsProgressChartWidget(
+                    self.config, chart_config_key="accuracy_vs_clock_chart"
+                )
+                clock_chart.set_data(
+                    clock_stats.accuracy_by_remaining,
+                    opponent_data=clock_stats.opponent_accuracy_by_remaining,
+                )
+                clock_chart.setProperty("section_name", "Accuracy over remaining clock")
+                self._add_player_stats_section(
+                    "accuracy_vs_clock",
+                    "Accuracy over remaining clock",
+                    header_font,
+                    header_text_color,
+                    clock_chart,
+                    section_spacing_val,
+                )
 
         over_time_cfg = player_stats_config.get("accuracy_over_time_chart", {})
         over_time_merged = merged_player_stats_time_series_chart_cfg(
@@ -5315,6 +5747,20 @@ class DetailPlayerStatsView(QWidget):
             grid, 8, "Blunder Rate:", blunder_text, label_font, value_font, text_color,
             kpi_id="blunder_rate", kpi_value=float(blunder_rate), kpi_display=f"{blunder_rate:.1f}%",
         )
+        clock_stats = getattr(stats, "clock_stats", None)
+        clock_cfg = player_stats_config["clock_stats"]
+        if clock_stats is not None and clock_stats.games_with_clock >= int(clock_cfg["min_games_with_clock"]):
+            labels = clock_cfg["labels"]
+            self._add_stat_row(
+                grid, 9, f"{labels['games_with_clock']}:", str(clock_stats.games_with_clock),
+                label_font, value_font, text_color,
+            )
+            if clock_stats.critical_accuracy is not None:
+                critical_text = f"{clock_stats.critical_accuracy:.1f}%"
+                self._add_stat_row(
+                    grid, 10, f"{labels['critical_accuracy']}:", critical_text,
+                    label_font, value_font, text_color,
+                )
         
         # The grid itself has a stretch column between labels and values for flexible spacing
         # The grid widget will expand to fill available space, and the stretch column will shrink when width is reduced
@@ -5529,6 +5975,210 @@ class DetailPlayerStatsView(QWidget):
 
         return widget
 
+    def _clock_time_text(self, seconds: Optional[float]) -> str:
+        from app.services.clock_time_service import format_clock_time
+
+        return format_clock_time(seconds, self.config["clock_time"])
+
+    def _create_clock_section_shell(
+        self,
+        bg_color: QColor,
+        border_color: QColor,
+        widgets_config: Dict[str, Any],
+    ) -> Tuple[QWidget, QVBoxLayout]:
+        border_radius = widgets_config["border_radius"]
+        section_margins = widgets_config["section_margins"]
+        section_spacing = widgets_config["section_spacing"]
+        widget = QWidget()
+        widget.setStyleSheet(
+            f"""
+            QWidget {{
+                background-color: rgb({bg_color.red()}, {bg_color.green()}, {bg_color.blue()});
+                border: 1px solid rgb({border_color.red()}, {border_color.green()}, {border_color.blue()});
+                border-radius: {border_radius}px;
+            }}
+            """
+        )
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(
+            section_margins[0], section_margins[1], section_margins[2], section_margins[3]
+        )
+        layout.setSpacing(section_spacing)
+        widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        widget.setMinimumWidth(0)
+        return widget, layout
+
+    def _clock_habits_grid(self, widgets_config: Dict[str, Any], *, indent: bool) -> QGridLayout:
+        grid = QGridLayout()
+        grid.setSpacing(widgets_config["grid_spacing"])
+        grid.setColumnStretch(1, 1)
+        if indent:
+            grid.setContentsMargins(int(widgets_config["group_indent"]), 0, 0, 0)
+        return grid
+
+    def _add_clock_habits_group_header(
+        self,
+        layout: QVBoxLayout,
+        title: str,
+        label_font: QFont,
+        header_color: QColor,
+        border_color: QColor,
+        widgets_config: Dict[str, Any],
+    ) -> None:
+        layout.addSpacing(int(widgets_config["section_spacing"]))
+        header = QLabel(title)
+        header_font = QFont(label_font)
+        header_font.setBold(True)
+        header.setFont(header_font)
+        header.setStyleSheet(
+            f"color: rgb({header_color.red()}, {header_color.green()}, {header_color.blue()}); "
+            "border: none; background: transparent;"
+        )
+        layout.addWidget(header)
+        rule = QFrame()
+        rule.setFrameShape(QFrame.Shape.HLine)
+        rule.setFixedHeight(1)
+        rule.setStyleSheet(
+            f"background-color: rgb({border_color.red()}, {border_color.green()}, {border_color.blue()}); "
+            "border: none;"
+        )
+        layout.addWidget(rule)
+
+    def _clock_habits_phase_table(
+        self,
+        clock_stats: Any,
+        phase_labels: Dict[str, Any],
+        labels: Dict[str, Any],
+        text_color: QColor,
+        header_color: QColor,
+        label_font: QFont,
+        value_font: QFont,
+        widgets_config: Dict[str, Any],
+    ) -> QGridLayout:
+        grid = QGridLayout()
+        grid.setSpacing(widgets_config["grid_spacing"])
+        grid.setContentsMargins(int(widgets_config["group_indent"]), 0, 0, 0)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(2, 1)
+
+        header_font = QFont(label_font)
+        header_font.setBold(True)
+        headers = (
+            (0, "", Qt.AlignmentFlag.AlignLeft),
+            (1, str(labels["player_phase_time"]), Qt.AlignmentFlag.AlignRight),
+            (2, str(labels["opponent_phase_time"]), Qt.AlignmentFlag.AlignRight),
+        )
+        for column, text, alignment in headers:
+            header = QLabel(text)
+            header.setFont(header_font)
+            header.setStyleSheet(
+                f"color: rgb({header_color.red()}, {header_color.green()}, {header_color.blue()}); "
+                "border: none; background: transparent;"
+            )
+            header.setAlignment(alignment | Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(header, 0, column)
+
+        for row, phase_id in enumerate(("opening", "middlegame", "endgame"), start=1):
+            phase = QLabel(str(phase_labels[phase_id]))
+            phase.setFont(label_font)
+            phase.setStyleSheet(
+                f"color: rgb({text_color.red()}, {text_color.green()}, {text_color.blue()}); "
+                "border: none; background: transparent;"
+            )
+            phase.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(phase, row, 0)
+
+            values = (
+                self._clock_time_text(clock_stats.phase_move_seconds[phase_id]),
+                self._clock_time_text(clock_stats.opponent_phase_move_seconds[phase_id]),
+            )
+            for column, text in enumerate(values, start=1):
+                value = QLabel(text)
+                value.setFont(value_font)
+                value.setStyleSheet(
+                    f"color: rgb({text_color.red()}, {text_color.green()}, {text_color.blue()}); "
+                    "border: none; background: transparent;"
+                )
+                value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                grid.addWidget(value, row, column)
+        return grid
+
+    def _create_clock_habits_widget(
+        self,
+        clock_stats: Any,
+        text_color: QColor,
+        header_color: QColor,
+        label_font: QFont,
+        value_font: QFont,
+        bg_color: QColor,
+        border_color: QColor,
+        widgets_config: Dict[str, Any],
+    ) -> QWidget:
+        widget, layout = self._create_clock_section_shell(bg_color, border_color, widgets_config)
+        clock_cfg = self.player_stats_config["clock_stats"]
+        labels = clock_cfg["labels"]
+        phase_labels = clock_cfg["phase_labels"]
+        summary = self._clock_habits_grid(widgets_config, indent=False)
+        self._add_stat_row(
+            summary, 0, f"{labels['median_move_time']}:",
+            self._clock_time_text(clock_stats.median_move_seconds),
+            label_font, value_font, text_color,
+        )
+        missing = self.config["clock_time"]["missing_value"]
+        fast = clock_stats.fast_move_share
+        self._add_stat_row(
+            summary, 1, f"{labels['fast_moves']}:",
+            missing if fast is None else f"{fast:.1f}%",
+            label_font, value_font, text_color,
+        )
+        long_share = clock_stats.long_think_share
+        self._add_stat_row(
+            summary, 2, f"{labels['long_thinks']}:",
+            missing if long_share is None else f"{long_share:.1f}%",
+            label_font, value_font, text_color,
+        )
+        layout.addLayout(summary)
+
+        self._add_clock_habits_group_header(
+            layout,
+            str(labels["time_use_by_phase"]),
+            label_font,
+            header_color,
+            border_color,
+            widgets_config,
+        )
+        layout.addLayout(
+            self._clock_habits_phase_table(
+                clock_stats,
+                phase_labels,
+                labels,
+                text_color,
+                header_color,
+                label_font,
+                value_font,
+                widgets_config,
+            )
+        )
+
+        if clock_stats.accuracy_by_time_control:
+            self._add_clock_habits_group_header(
+                layout,
+                str(labels["accuracy_by_time_control"]),
+                label_font,
+                header_color,
+                border_color,
+                widgets_config,
+            )
+            controls = self._clock_habits_grid(widgets_config, indent=True)
+            for row, (tc_label, accuracy, games) in enumerate(clock_stats.accuracy_by_time_control):
+                self._add_stat_row(
+                    controls, row, f"{tc_label}:", f"{accuracy:.1f}% ({games})",
+                    label_font, value_font, text_color,
+                )
+            layout.addLayout(controls)
+        return widget
+
     def _create_significant_moves_widget(
         self,
         stats: "AggregatedPlayerStats",
@@ -5628,6 +6278,22 @@ class DetailPlayerStatsView(QWidget):
         max_blunders = int(blunders_config.get("max_moves", 999))
         list_blunders = min(stats_blunders, max_blunders) if max_blunders > 0 else 0
         add_row("Blunders", stats_blunders, list_blunders, "blunder", [255, 100, 100], self._on_open_blunders_in_search_results)
+
+        clock_stats = getattr(stats, "clock_stats", None) if stats else None
+        clock_cfg = player_stats_config["clock_stats"]
+        if clock_stats is not None and clock_stats.games_with_remaining >= int(clock_cfg["min_games_with_clock"]):
+            pressure_cfg = significant_config["pressure_blunders"]
+            stats_pressure = int(clock_stats.pressure_blunders)
+            max_pressure = int(pressure_cfg["max_moves"])
+            list_pressure = min(stats_pressure, max_pressure) if max_pressure > 0 else 0
+            add_row(
+                str(clock_cfg["labels"]["pressure_blunders"]),
+                stats_pressure,
+                list_pressure,
+                "blunder",
+                [255, 100, 100],
+                self._on_open_pressure_blunders_in_search_results,
+            )
 
         return widget
 
@@ -6949,8 +7615,14 @@ class DetailPlayerStatsView(QWidget):
         if popup is not None:
             popup.hide()
 
-    def hideEvent(self, event) -> None:  # noqa: N802
+    def _hide_hover_popups(self, *_args) -> None:
         self._hide_kpi_explain_popup()
+        chart = getattr(self, "_time_pressure_chart", None)
+        if chart is not None:
+            chart.hide_hover_popup()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._hide_hover_popups()
         super().hideEvent(event)
 
     def _add_stat_row(self, grid: QGridLayout, row: int, label_text: str, value_text: str,
@@ -7874,6 +8546,7 @@ class DetailPlayerStatsView(QWidget):
                 section_name,
                 current_player or "Player",
                 top_games_summary=top_games_summary,
+                clock_time_config=self.config["clock_time"],
             )
         
         if text:
@@ -8025,6 +8698,7 @@ class DetailPlayerStatsView(QWidget):
                 self, "current_repeated_position_patterns", None
             )
             or [],
+            clock_time_config=self.config["clock_time"],
         )
         
         if text:
@@ -8129,6 +8803,7 @@ class DetailPlayerStatsView(QWidget):
                             max_brilliant=_cap("brilliant_moves", "brilliant_moves"),
                             max_misses=_cap("misses"),
                             max_blunders=_cap("blunders"),
+                            max_pressure_blunders=_cap("pressure_blunders"),
                         )
                     )
                 except Exception:

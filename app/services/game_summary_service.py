@@ -86,6 +86,7 @@ class CriticalMove:
     tip_subtitle: str = ""  # Hover-popup heading under the move notation
     tip_details: tuple[tuple[str, str], ...] = ()  # Hover-popup label/value rows
     tactic_type: str = ""  # Missed-tactic kind (fork, mate, capture, …); empty for best/worst
+    under_time_pressure: bool = False  # Worst move played with little remaining clock
 
 
 def format_cp_gain(gain: float) -> str:

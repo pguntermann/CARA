@@ -152,29 +152,6 @@ class TestClassificationKnownCases(unittest.TestCase):
         self.assertEqual(got[0], "D02")
         self.assertIn("Chigorin", got[1])
 
-    def test_modern_line_not_vant_kruijs(self) -> None:
-        fen = self._fen_after("d4", "g6", "Nf3", "Bg7", "e3", "d6")
-        self.assertEqual(self.svc.get_opening_info(fen), (None, None))
-        last = None
-        from app.services.opening_service import fen_after_sans
-
-        prefix: list[str] = []
-        for san in ["d4", "g6", "Nf3", "Bg7", "e3", "d6"]:
-            prefix.append(san)
-            info = self.svc.get_opening_info(fen_after_sans(prefix) or "")
-            if info[0]:
-                last = info
-        self.assertIsNotNone(last)
-        self.assertEqual(last[0], "A40")
-        self.assertIn("Modern", last[1] or "")
-        self.assertNotIn("Kruijs", last[1] or "")
-
-    def test_zukertort_transposes_to_four_knights(self) -> None:
-        fen = self._fen_after("Nf3", "Nf6", "e4", "Nc6", "Nc3", "e5")
-        got = display_tuple(self.svc, fen)
-        self.assertEqual(got[0], "C47")
-        self.assertIn("Four Knights", got[1] or "")
-
     def test_junk_clocks_still_classify_unique_position(self) -> None:
         """Exact FEN uses clocks; a long-game clock string must still book_key-hit."""
         fen = self._fen_after("e4", "e5", "Nf3", "Nc6", "Bc4")

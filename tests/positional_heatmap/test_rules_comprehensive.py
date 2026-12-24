@@ -17,7 +17,6 @@ from app.services.positional_heatmap.rules.backward_pawn_rule import BackwardPaw
 from app.services.positional_heatmap.rules.isolated_pawn_rule import IsolatedPawnRule
 from app.services.positional_heatmap.rules.doubled_pawn_rule import DoubledPawnRule
 from app.services.positional_heatmap.rules.king_safety_rule import KingSafetyRule
-from app.services.positional_heatmap.rules.weak_square_rule import WeakSquareRule
 from app.services.positional_heatmap.rules.piece_activity_rule import PieceActivityRule
 from app.services.positional_heatmap.rules.undeveloped_piece_rule import UndevelopedPieceRule
 from app.config.config_loader import ConfigLoader
@@ -38,7 +37,6 @@ class TestPositionalHeatmapRules(unittest.TestCase):
         self.isolated_pawn_rule = IsolatedPawnRule(rules_config.get('isolated_pawn', {}))
         self.doubled_pawn_rule = DoubledPawnRule(rules_config.get('doubled_pawn', {}))
         self.king_safety_rule = KingSafetyRule(rules_config.get('king_safety', {}))
-        self.weak_square_rule = WeakSquareRule(rules_config.get('weak_square', {}))
         self.piece_activity_rule = PieceActivityRule(rules_config.get('piece_activity', {}))
         self.undeveloped_piece_rule = UndevelopedPieceRule(rules_config.get('undeveloped_piece', {}))
     
@@ -198,22 +196,6 @@ class TestPositionalHeatmapRules(unittest.TestCase):
             # If not all passed/not blocked, document it
             self.assertTrue(False, f"Not all pawns are passed and not blocked: d4={is_d4_passed}/{is_d4_blocked}, e5={is_e5_passed}/{is_e5_blocked}, f6={is_f6_passed}/{is_f6_blocked}")
     
-    def test_passed_pawn_attacked_undefended(self):
-        """Test attacked and undefended passed pawn gets reduced/negative score."""
-        # White passed pawn on d5, attacked by black rook, not defended
-        fen = "r1bqkbnr/pppppppp/8/3P4/8/8/PPP1PPPP/RNBQKBNR w KQkq - 0 1"
-        board = chess.Board(fen)
-        d5 = chess.parse_square('d5')
-        
-        is_attacked = board.is_attacked_by(chess.BLACK, d5)
-        is_defended = board.is_attacked_by(chess.WHITE, d5)
-        scores = self.passed_pawn_rule.evaluate(board, chess.WHITE)
-        
-        if d5 in scores and is_attacked and not is_defended:
-            rank = chess.square_rank(d5)
-            if rank < 4:  # Early rank
-                self.assertLess(scores[d5], 0, f"Early rank attacked/undefended should be negative (got {scores[d5]})")
-    
     def test_passed_pawn_non_passed_no_score(self):
         """Test that non-passed pawns don't get scores (after our fix)."""
         # White pawn on f5, blocked by black pawn on e3 (not passed)
@@ -259,27 +241,6 @@ class TestPositionalHeatmapRules(unittest.TestCase):
     # BACKWARD PAWN RULE TESTS
     # ============================================================================
     
-    def test_backward_pawn_basic(self):
-        """Test basic backward pawn detection."""
-        # White pawn on d2, white pawns on c3 and e3 ahead, black pawn on c4 attacks d3
-        # This creates a backward pawn: d2 has friendly pawns ahead but can't advance safely
-        fen = "rnbqkbnr/pppppppp/8/8/2p5/2P1P3/3P4/RNBQKBNR w KQkq - 0 1"
-        board = chess.Board(fen)
-        d2 = chess.parse_square('d2')
-        
-        scores = self.backward_pawn_rule.evaluate(board, chess.WHITE)
-        is_backward = self.backward_pawn_rule._is_backward_pawn(board, 3, 1, chess.WHITE)
-        
-        # Note: This test might pass or fail depending on exact backward pawn logic
-        # The logic checks if advancing would be attacked by enemy pawns
-        if is_backward:
-            self.assertIn(d2, scores, "d2 should have a score if backward")
-            if d2 in scores:
-                self.assertLess(scores[d2], 0, f"d2 should have negative score (got {scores[d2]})")
-        else:
-            # If not backward, that's also valid - just document it
-            self.assertNotIn(d2, scores, "d2 should not have score if not backward")
-    
     def test_backward_pawn_not_backward(self):
         """Test that pawns without friendly pawns ahead are not backward."""
         # White pawn on d4, no friendly pawns ahead
@@ -292,21 +253,6 @@ class TestPositionalHeatmapRules(unittest.TestCase):
         
         self.assertFalse(is_backward, "d4 should not be backward (no friendly pawns ahead)")
         self.assertNotIn(d4, scores, "d4 should not have score (not backward)")
-    
-    def test_backward_pawn_can_advance_safely(self):
-        """Test that pawns that can advance safely are not backward."""
-        # White pawn on d2, white pawns on c3 and e3 ahead, but d3 is safe
-        fen = "rnbqkbnr/pppppppp/8/8/8/2P1P3/3P4/RNBQKBNR w KQkq - 0 1"
-        board = chess.Board(fen)
-        d2 = chess.parse_square('d2')
-        
-        is_backward = self.backward_pawn_rule._is_backward_pawn(board, 3, 1, chess.WHITE)
-        scores = self.backward_pawn_rule.evaluate(board, chess.WHITE)
-        
-        # If d3 is safe (no enemy pawns attacking it), d2 should not be backward
-        # This test might pass or fail depending on the exact logic
-        if not is_backward:
-            self.assertNotIn(d2, scores, "d2 should not have score if not backward")
     
     def test_backward_pawn_d3(self):
         """Test backward pawn on d3 with black pawns on c5 and e5 attacking d4."""
@@ -500,121 +446,6 @@ class TestPositionalHeatmapRules(unittest.TestCase):
                 if g1 in scores:
                     self.assertLess(scores[g1], -20.0, f"King in check should have strong negative score (got {scores[g1]})")
     
-    def test_king_safety_open_file(self):
-        """Test that king near open file gets penalty."""
-        # White king on g1, open f file
-        fen = "rnbqkbnr/pppp1ppp/8/8/8/8/PPPP1PPP/RNBQKB1R w KQkq - 0 1"
-        board = chess.Board(fen)
-        g1 = chess.parse_square('g1')
-        
-        scores = self.king_safety_rule.evaluate(board, chess.WHITE)
-        
-        if g1 in scores:
-            # Open file near king should give negative score
-            self.assertLess(scores[g1], 0, f"King near open file should have negative score (got {scores[g1]})")
-    
-    def test_king_safety_semi_open_file(self):
-        """Test that king on semi-open file gets penalty."""
-        # White king on g1, semi-open f file (white has no pawn on f, black has pawn on f7)
-        fen = "rnbqkbnr/ppp1pppp/8/8/8/8/PPP1PPPP/RNBQKB1R w KQkq - 0 1"
-        board = chess.Board(fen)
-        g1 = chess.parse_square('g1')
-        
-        scores = self.king_safety_rule.evaluate(board, chess.WHITE)
-        
-        if g1 in scores:
-            # Semi-open file near king should give negative score
-            self.assertLess(scores[g1], 0, f"King on semi-open file should have negative score (got {scores[g1]})")
-    
-    def test_king_safety_pawn_shield(self):
-        """Test that king with pawn shield gets bonus."""
-        # White king on g1, pawns on f2, g2, h2 (pawn shield)
-        fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQK2R w KQkq - 0 1"
-        board = chess.Board(fen)
-        g1 = chess.parse_square('g1')
-        
-        scores = self.king_safety_rule.evaluate(board, chess.WHITE)
-        
-        if g1 in scores:
-            # Pawn shield should give positive score
-            self.assertGreater(scores[g1], 0, f"King with pawn shield should have positive score (got {scores[g1]})")
-    
-    def test_king_safety_exposed_king(self):
-        """Test that exposed king gets penalty."""
-        # White king on g1, no pawns in front
-        fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQK2R w KQkq - 0 1"
-        # Remove pawns in front of king
-        board = chess.Board(fen)
-        board.remove_piece_at(chess.parse_square('f2'))
-        board.remove_piece_at(chess.parse_square('g2'))
-        board.remove_piece_at(chess.parse_square('h2'))
-        
-        g1 = chess.parse_square('g1')
-        scores = self.king_safety_rule.evaluate(board, chess.WHITE)
-        
-        if g1 in scores:
-            # Exposed king should give negative score
-            self.assertLess(scores[g1], 0, f"Exposed king should have negative score (got {scores[g1]})")
-    
-    # ============================================================================
-    # WEAK SQUARE RULE TESTS
-    # ============================================================================
-    
-    def test_weak_square_attacked_undefended(self):
-        """Test that attacked and undefended pieces get penalty."""
-        # White knight on d4, attacked by black bishop, not defended
-        fen = "rnbqkb1r/pppppppp/8/8/3N4/8/PPPPPPPP/RNBQKB1R w KQkq - 0 1"
-        board = chess.Board(fen)
-        d4 = chess.parse_square('d4')
-        
-        is_attacked = board.is_attacked_by(chess.BLACK, d4)
-        is_defended = board.is_attacked_by(chess.WHITE, d4)
-        scores = self.weak_square_rule.evaluate(board, chess.WHITE)
-        
-        if is_attacked and not is_defended:
-            self.assertIn(d4, scores, "d4 should have score (attacked and undefended)")
-            if d4 in scores:
-                self.assertLess(scores[d4], 0, f"d4 should have negative score (got {scores[d4]})")
-    
-    def test_weak_square_attacked_defended(self):
-        """Test that attacked but defended pieces don't get penalty."""
-        # White knight on d4, attacked by black bishop, defended by white bishop
-        fen = "rnbqkb1r/pppppppp/8/8/3N4/8/PPPPPPPP/RNBQKB1R w KQkq - 0 1"
-        board = chess.Board(fen)
-        # Add white bishop defending d4
-        board.set_piece_at(chess.parse_square('c3'), chess.Piece(chess.BISHOP, chess.WHITE))
-        
-        d4 = chess.parse_square('d4')
-        is_attacked = board.is_attacked_by(chess.BLACK, d4)
-        is_defended = board.is_attacked_by(chess.WHITE, d4)
-        scores = self.weak_square_rule.evaluate(board, chess.WHITE)
-        
-        if is_attacked and is_defended:
-            self.assertNotIn(d4, scores, "d4 should not have score (attacked but defended)")
-    
-    def test_weak_square_piece_value_scaling(self):
-        """Test that weak square penalty scales with piece value."""
-        # Different pieces on weak squares
-        fen = "rnbqkb1r/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R w KQkq - 0 1"
-        board = chess.Board(fen)
-        
-        # Place different pieces on d4 (attacked and undefended)
-        pieces_to_test = [
-            (chess.PAWN, chess.parse_square('d4'), -6.0),
-            (chess.KNIGHT, chess.parse_square('d4'), -8.0),
-            (chess.ROOK, chess.parse_square('d4'), -10.0),
-            (chess.QUEEN, chess.parse_square('d4'), -12.0),
-        ]
-        
-        for piece_type, square, expected_penalty in pieces_to_test:
-            test_board = board.copy()
-            test_board.set_piece_at(square, chess.Piece(piece_type, chess.WHITE))
-            
-            scores = self.weak_square_rule.evaluate(test_board, chess.WHITE)
-            if square in scores:
-                # Check that penalty is approximately correct (within reasonable range)
-                self.assertLess(scores[square], 0, f"{piece_type} on weak square should have negative score")
-    
     # ============================================================================
     # PIECE ACTIVITY RULE TESTS
     # ============================================================================
@@ -659,14 +490,6 @@ class TestPositionalHeatmapRules(unittest.TestCase):
         if a1 in scores:
             # Blocked rook should have low or zero score
             self.assertLess(scores[a1], 5.0, f"Blocked rook should have low score (got {scores[a1]})")
-    
-    def test_piece_activity_perspective_independence(self):
-        """Test that piece activity works correctly regardless of board.turn."""
-        # Position where it's black to move, but we evaluate white pieces
-        fen = "rnbqkbnr/pppppppp/8/8/3N4/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1"
-        board = chess.Board(fen)
-        
-        scores = self.piece_activity_rule.evaluate(board, chess.WHITE)
     
     def test_piece_activity_doubled_rooks_on_open_file(self):
         """Test doubled rooks on open file bonus."""

@@ -38,6 +38,8 @@ def build_board_context_menu(mw: Any, *, parent: Optional[Any] = None) -> QMenu:
     _add_action_attr("castling_rights_widget_action")
     _add_action_attr("material_widget_action")
     _add_action_attr("game_tags_widget_action")
+    _add_action_attr("white_clock_widget_action")
+    _add_action_attr("black_clock_widget_action")
     menu.addSeparator()
 
     _add_action_attr("evaluation_bar_action")

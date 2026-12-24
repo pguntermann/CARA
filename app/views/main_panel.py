@@ -51,7 +51,7 @@ class MainPanel(QWidget):
         self._game_model: Optional[GameModel] = None
         self._game_controller = game_controller
         self._evaluation_model = evaluation_model
-        self._game_info_center_mode: str = GAME_INFO_CENTER_IN_VIEW
+        self._game_info_center_mode: str = GAME_INFO_CENTER_OVER_BOARD
         self._board_resize_notifier: Optional[_ChessboardResizeNotifier] = None
         self._setup_ui()
         
@@ -108,10 +108,10 @@ class MainPanel(QWidget):
     
     def set_game_info_center_mode(self, mode: str) -> None:
         """``center_in_view`` or ``center_over_board`` (see ``GAME_INFO_CENTER_*``)."""
-        if mode == GAME_INFO_CENTER_OVER_BOARD:
-            self._game_info_center_mode = GAME_INFO_CENTER_OVER_BOARD
-        else:
+        if mode == GAME_INFO_CENTER_IN_VIEW:
             self._game_info_center_mode = GAME_INFO_CENTER_IN_VIEW
+        else:
+            self._game_info_center_mode = GAME_INFO_CENTER_OVER_BOARD
         self._update_game_info_center_margins()
 
     def resizeEvent(self, event) -> None:  # type: ignore[no-untyped-def]
@@ -119,7 +119,7 @@ class MainPanel(QWidget):
         self._update_game_info_center_margins()
 
     def _update_game_info_center_margins(self) -> None:
-        """Match game info content width to the board (borders + squares), excluding coord labels."""
+        """Center game info on the board and let it extend past the board edges."""
         if self._game_info_center_mode != GAME_INFO_CENTER_OVER_BOARD:
             self.game_info_view.set_centering_margin_extras(0, 0)
             return
@@ -137,9 +137,17 @@ class MainPanel(QWidget):
         coord_gutter_w = board_left_cb - int(dims["board_group_start_x"])
         board_w = int(dims["total_board_width"]) - coord_gutter_w
         board_left = int(cb.mapTo(self, QPoint(board_left_cb, 0)).x())
+        board_center = board_left + board_w / 2.0
         l0, _, r0, _ = self.game_info_view._margin_base_ltrb
-        el = max(0, int(round(board_left - l0)))
-        er = max(0, int(round(w - l0 - el - board_w - r0)))
+        # Use the widest span that stays centered on the board and inside the panel.
+        half = min(board_center - l0, (w - r0) - board_center)
+        if half <= 0:
+            self.game_info_view.set_centering_margin_extras(0, 0)
+            return
+        content_left = board_center - half
+        content_right = board_center + half
+        el = max(0, int(round(content_left - l0)))
+        er = max(0, int(round((w - r0) - content_right)))
         self.game_info_view.set_centering_margin_extras(el, er)
     
     def set_board_model(self, model: BoardModel) -> None:
@@ -191,6 +199,8 @@ class MainPanel(QWidget):
             model.evaluation_bar_visibility_changed,
             model.material_widget_visibility_changed,
             model.game_tags_widget_visibility_changed,
+            model.white_clock_widget_visibility_changed,
+            model.black_clock_widget_visibility_changed,
             model.coordinates_visibility_changed,
             model.flip_state_changed,
             model.widget_layout_changed,
@@ -205,6 +215,8 @@ class MainPanel(QWidget):
             model.evaluation_bar_visibility_changed,
             model.material_widget_visibility_changed,
             model.game_tags_widget_visibility_changed,
+            model.white_clock_widget_visibility_changed,
+            model.black_clock_widget_visibility_changed,
             model.coordinates_visibility_changed,
             model.flip_state_changed,
             model.widget_layout_changed,
