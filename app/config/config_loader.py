@@ -3034,6 +3034,7 @@ _REQUIRED_CONFIG_KEY_PATHS: tuple[str, ...] = (
     "ui.panels.main.board.evaluation_bar.enabled",
     "ui.panels.main.board.evaluation_bar.max_depth_evaluation",
     "ui.panels.main.board.evaluation_bar.padding_left",
+    "ui.panels.main.board.evaluation_bar.padding_horizontal",
     "ui.panels.main.board.evaluation_bar.scale_max",
     "ui.panels.main.board.evaluation_bar.tooltip.anchor_gap",
     "ui.panels.main.board.evaluation_bar.tooltip.decimals",

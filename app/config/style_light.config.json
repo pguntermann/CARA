@@ -1143,6 +1143,7 @@
           "evaluation_bar": {
             "width": 22,
             "padding_left": 40,
+            "padding_horizontal": 14,
             "colors": {
               "white": [
                 238,

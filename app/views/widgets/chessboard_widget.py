@@ -304,6 +304,7 @@ class ChessBoardWidget(QWidget):
         # Evaluation bar padding
         eval_bar_config = board_config.get('evaluation_bar', {})
         self.eval_bar_padding_left = eval_bar_config.get('padding_left', 40)
+        self.eval_bar_padding_horizontal = eval_bar_config.get('padding_horizontal', 14)
         self._load_widget_layout_style(board_config)
         
         # Positional plans - load configs for up to 3 trajectories
@@ -724,9 +725,11 @@ class ChessBoardWidget(QWidget):
                 return default
         return default
 
-    def _widget_gap(self, widget_id: str) -> int:
+    def _widget_gap(self, widget_id: str, side: str = "left") -> int:
         board_config = self._board_config()
         if widget_id == "evaluation_bar":
+            if side in ("top", "bottom"):
+                return int(self.eval_bar_padding_horizontal)
             return int(self.eval_bar_padding_left)
         if widget_id == "material_widget":
             return int(self._material_padding_left(board_config.get("material_widget", {})))
@@ -825,7 +828,7 @@ class ChessBoardWidget(QWidget):
             for widget_id in grouped.get(side, []):
                 thickness = max(
                     thickness,
-                    self._widget_gap(widget_id) + self._widget_cross_size(widget_id, side),
+                    self._widget_gap(widget_id, side) + self._widget_cross_size(widget_id, side),
                 )
             if bucket == "left":
                 left = thickness
@@ -844,7 +847,7 @@ class ChessBoardWidget(QWidget):
             for widget_id in widget_ids:
                 thickness = max(
                     thickness,
-                    self._widget_gap(widget_id) + self._widget_cross_size(widget_id, side),
+                    self._widget_gap(widget_id, side) + self._widget_cross_size(widget_id, side),
                 )
             reserves[side] = thickness
         return reserves
@@ -954,7 +957,7 @@ class ChessBoardWidget(QWidget):
         group_bottom: int,
         band: int,
     ) -> None:
-        gap = self._widget_gap(widget_id)
+        gap = self._widget_gap(widget_id, side)
         cross = self._widget_cross_size(widget_id, side)
         if side == "left":
             x = group_left - gap - cross

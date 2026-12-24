@@ -1124,6 +1124,7 @@
           "evaluation_bar": {
             "width": 30,
             "padding_left": 40,
+            "padding_horizontal": 14,
             "colors": {
               "white": {
                 "$ref": "$_COLOR_WHITE"

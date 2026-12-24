@@ -1226,6 +1226,7 @@
           "evaluation_bar": {
             "width": 22,
             "padding_left": 40,
+            "padding_horizontal": 24,
             "colors": {
               "white": {
                 "$ref": "$_COLOR_LATTE_DOT"
