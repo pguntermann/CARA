@@ -65,6 +65,32 @@ def move_clock_contexts(pgn: str) -> Dict[int, MoveClockContext]:
     return walked[4]
 
 
+def clock_popup_rows(
+    ply: int,
+    contexts: Mapping[int, MoveClockContext],
+    config: Mapping[str, Any],
+) -> tuple[tuple[str, str], ...]:
+    """Think-time and remaining-clock rows for one half-move hover."""
+    context = contexts.get(int(ply))
+    if context is None:
+        return ()
+    labels = config["ui"]["panels"]["detail"]["summary"]["critical_moments"]
+    clock_cfg = config["clock_time"]
+    rows: list[tuple[str, str]] = []
+    if context.think_seconds is not None:
+        rows.append(
+            (str(labels["clock_tip_think"]), format_clock_time(context.think_seconds, clock_cfg))
+        )
+    if context.remaining_before is not None:
+        rows.append(
+            (
+                str(labels["clock_tip_remaining"]),
+                format_clock_time(context.remaining_before, clock_cfg),
+            )
+        )
+    return tuple(rows)
+
+
 def critical_time_pressure_mark(move: CriticalMove, config: Mapping[str, Any]) -> str:
     """Configured low-time mark for a worst move, or an empty string."""
     if not move.under_time_pressure:

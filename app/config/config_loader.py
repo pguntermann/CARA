@@ -2876,6 +2876,7 @@ _REQUIRED_CONFIG_KEY_PATHS: tuple[str, ...] = (
     "ui.panels.detail.summary.evaluation_graph.font_size_calculation_divisor",
     "ui.panels.detail.summary.evaluation_graph.grid_color",
     "ui.panels.detail.summary.evaluation_graph.height",
+    "ui.panels.detail.summary.evaluation_graph.hover_circle_radius",
     "ui.panels.detail.summary.evaluation_graph.label_skip_divisor",
     "ui.panels.detail.summary.evaluation_graph.line_width",
     "ui.panels.detail.summary.evaluation_graph.min_font_size",

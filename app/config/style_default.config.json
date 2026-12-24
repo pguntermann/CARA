@@ -1757,7 +1757,8 @@
               150
             ],
             "critical_moment_line_width": 1,
-            "critical_moment_line_style": "dotted"
+            "critical_moment_line_style": "dotted",
+            "hover_circle_radius": 6
           },
 
           "accuracy_curve": {

@@ -17,6 +17,7 @@ from PyQt6.QtGui import (
     QPainterPath,
     QBrush,
 )
+from dataclasses import replace
 from typing import Dict, Any, Optional, List, Tuple, TYPE_CHECKING, Callable
 import math
 import chess
@@ -42,6 +43,7 @@ from app.views.widgets.half_move_link import (
     build_half_move_link_tip,
     fen_and_played_uci,
     fen_before_half_move,
+    half_move_from_ply,
 )
 from app.views.widgets.move_link_popup import (
     MoveLinkPopup,
@@ -59,8 +61,10 @@ from app.services.game_summary_clock_service import (
     GameSummaryClock,
     SideClockSummary,
     build_game_summary_clock,
+    clock_popup_rows,
     critical_time_pressure_mark,
     longest_think_move_label,
+    move_clock_contexts,
 )
 
 if TYPE_CHECKING:
@@ -235,6 +239,9 @@ class EvaluationGraphWidget(QWidget):
         self.current_ply: int = 0
         self.max_ply: int = 0
         self._navigate_to_ply_callback: Optional[Callable[[int], None]] = None
+        self._hover_callback: Optional[Callable[[Optional[int], QRect], None]] = None
+        self._hover_ply: Optional[int] = None
+        self._hover_circle_radius = int(graph_config["hover_circle_radius"])
         
         # Graph mode: False = zero-based (0.00 at bottom), True = normalized (0.00 in middle)
         self.normalized_mode: bool = False
@@ -277,6 +284,7 @@ class EvaluationGraphWidget(QWidget):
         # Set minimum height (will be resizable via splitter)
         self.setMinimumHeight(self.minimum_height)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.setMouseTracking(True)
     
     def set_normalized_mode(self, normalized: bool) -> None:
         """Set normalized mode for the evaluation graph.
@@ -305,6 +313,13 @@ class EvaluationGraphWidget(QWidget):
     def set_navigation_callback(self, callback: Optional[Callable[[int], None]]) -> None:
         """Set callback invoked with target ply when graph is clicked."""
         self._navigate_to_ply_callback = callback
+
+    def set_hover_callback(
+        self,
+        callback: Optional[Callable[[Optional[int], QRect], None]],
+    ) -> None:
+        """Set callback invoked with the hovered ply and a global anchor rect."""
+        self._hover_callback = callback
 
     def set_current_ply(self, ply: int) -> None:
         """Set current move ply index for vertical line indicator.
@@ -374,6 +389,48 @@ class EvaluationGraphWidget(QWidget):
         self._navigate_to_ply_callback(ply)
         event.accept()
 
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        super().mouseMoveEvent(event)
+        ply = self._ply_at_event(event)
+        if ply != self._hover_ply:
+            self._hover_ply = ply
+            self.update()
+        if self._hover_callback is None:
+            return
+        if ply is None or ply <= 0:
+            self._hover_callback(None, QRect())
+            return
+        point = event.globalPosition().toPoint()
+        self._hover_callback(ply, QRect(point.x(), point.y(), 1, 1))
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        if self._hover_ply is not None:
+            self._hover_ply = None
+            self.update()
+        if self._hover_callback is not None:
+            self._hover_callback(None, QRect())
+
+    def _ply_at_event(self, event: QMouseEvent) -> Optional[int]:
+        if not self.evaluation_data or self.max_ply <= 0:
+            return None
+        left = float(self.padding[0])
+        top = float(self.padding[1])
+        right = float(self.width() - self.padding[2])
+        bottom = float(self.height() - self.padding[3])
+        graph_width = right - left
+        if graph_width <= 0:
+            return None
+        x = float(event.position().x())
+        y = float(event.position().y())
+        if x < left or x > right or y < top or y > bottom:
+            return None
+        ply_est = int(round(((x - left) / graph_width) * self.max_ply))
+        ply_est = max(0, min(self.max_ply, ply_est))
+        if self._available_plys:
+            return min(self._available_plys, key=lambda ply: abs(ply - ply_est))
+        return ply_est
+    
     def set_critical_moments(self, white_top_worst: List, white_top_best: List, 
                              black_top_worst: List, black_top_best: List) -> None:
         """Set critical moments for critical moment indicators.
@@ -578,11 +635,11 @@ class EvaluationGraphWidget(QWidget):
                 painter.drawText(int(x - label_width / 2), int(bottom + fm.height() + self.x_axis_label_spacing), label)
         
         # Draw evaluation line (single continuous line)
+        point_by_ply: Dict[int, QPointF] = {}
         if len(self.evaluation_data) > 1:
             # Sort by ply index to ensure correct order
             sorted_data = sorted(self.evaluation_data, key=lambda x: x[0])
             points: List[QPointF] = []
-            
             for ply, eval_cp in sorted_data:
                 x = left + (ply / self.max_ply * graph_width) if self.max_ply > 0 else left
                 # Clamp evaluation to scale cap for plotting (mate positions shown at edges)
@@ -603,7 +660,9 @@ class EvaluationGraphWidget(QWidget):
                 
                 # Clamp y to graph bounds to ensure mate positions are visible at edges
                 y = max(top, min(bottom, y))
-                points.append(QPointF(x, y))
+                point = QPointF(x, y)
+                points.append(point)
+                point_by_ply[int(ply)] = point
             
             # Draw line connecting all points
             if len(points) > 1:
@@ -659,6 +718,15 @@ class EvaluationGraphWidget(QWidget):
             x = left + (self.current_ply / self.max_ply * graph_width) if self.max_ply > 0 else left
             painter.setPen(QPen(self.current_move_line_color, self.current_move_line_width))
             painter.drawLine(int(x), int(top), int(x), int(bottom))
+
+        if self._hover_ply is not None:
+            hover_point = point_by_ply.get(int(self._hover_ply))
+            if hover_point is not None:
+                radius = float(self._hover_circle_radius)
+                painter.setPen(QPen(self.white_line_color, max(2, self.line_width)))
+                painter.setBrush(QBrush(self.background_color))
+                painter.drawEllipse(hover_point, radius, radius)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
 
 
 class AccuracyCurveWidget(QWidget):
@@ -2054,6 +2122,11 @@ class DetailSummaryView(QWidget):
         
         self._clock_cache_pgn: Optional[str] = None
         self._clock_cache: Optional[GameSummaryClock] = None
+        self._clock_context_pgn: Optional[str] = None
+        self._clock_contexts: Dict[int, Any] = {}
+        self._graph_hover_ply: Optional[int] = None
+        self._graph_hover_rect = QRect()
+        self._graph_hover_timer: Optional[QTimer] = None
         self._setup_ui()
         self._set_disabled_placeholder_visible(True, self.placeholder_text_not_analyzed)
         
@@ -2085,6 +2158,7 @@ class DetailSummaryView(QWidget):
         
         # Evaluation graph (top, resizable)
         self.evaluation_graph = EvaluationGraphWidget(self.config)
+        self.evaluation_graph.set_hover_callback(self._on_evaluation_graph_hover)
         self.accuracy_curve: Optional[AccuracyCurveWidget] = None
         splitter.addWidget(self.evaluation_graph)
         
@@ -2455,6 +2529,71 @@ class DetailSummaryView(QWidget):
             self._ensure_move_link_popup(),
             self._is_board_flipped,
         )
+
+    def _on_evaluation_graph_hover(self, ply: Optional[int], global_rect: QRect) -> None:
+        if ply is None or global_rect.isEmpty():
+            self._clear_evaluation_graph_hover()
+            return
+        popup = self._ensure_move_link_popup()
+        if ply == self._graph_hover_ply:
+            self._graph_hover_rect = global_rect
+            return
+        self._graph_hover_ply = ply
+        self._graph_hover_rect = global_rect
+        if popup.isVisible():
+            self._show_evaluation_graph_tip()
+            return
+        if self._graph_hover_timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._show_evaluation_graph_tip)
+            self._graph_hover_timer = timer
+        delay = popup.hover_delay_ms
+        if delay <= 0:
+            self._show_evaluation_graph_tip()
+        else:
+            self._graph_hover_timer.start(delay)
+
+    def _show_evaluation_graph_tip(self) -> None:
+        ply = self._graph_hover_ply
+        if ply is None or self._graph_hover_rect.isEmpty():
+            return
+        tip = self._evaluation_graph_tip(ply)
+        if tip is None:
+            self._clear_evaluation_graph_hover()
+            return
+        self._ensure_move_link_popup().present_at(
+            self._graph_hover_rect,
+            tip,
+            is_flipped=self._is_board_flipped(),
+            owner=self.evaluation_graph,
+        )
+
+    def _clear_evaluation_graph_hover(self) -> None:
+        if self._graph_hover_timer is not None:
+            self._graph_hover_timer.stop()
+        self._graph_hover_ply = None
+        self._graph_hover_rect = QRect()
+        popup = self._move_link_popup
+        if popup is not None and hasattr(self, "evaluation_graph"):
+            popup.hide_for(self.evaluation_graph)
+
+    def _evaluation_graph_tip(self, ply: int) -> Optional[MoveLinkTip]:
+        if ply <= 0 or not self._latest_moves:
+            return None
+        move_number, is_white = half_move_from_ply(ply)
+        tip = self._half_move_link_tip(move_number, is_white)
+        rows = clock_popup_rows(ply, self._move_clock_contexts(), self.config)
+        if not rows:
+            return tip
+        return replace(tip, details=tip.details + rows)
+
+    def _move_clock_contexts(self) -> Dict[int, Any]:
+        pgn = self._active_game_pgn()
+        if pgn != self._clock_context_pgn:
+            self._clock_context_pgn = pgn
+            self._clock_contexts = move_clock_contexts(pgn)
+        return self._clock_contexts
 
     def _half_move_link_tip(
         self,
