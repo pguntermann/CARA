@@ -447,6 +447,9 @@ class PlayerStatsTextFormatter:
         lines.append(f"Fast moves: {missing if fast is None else f'{fast:.1f}%'}")
         long_share = clock_stats.long_think_share
         lines.append(f"Long thinks: {missing if long_share is None else f'{long_share:.1f}%'}")
+        lines.append("")
+        lines.append("Time use by phase")
+        lines.append("\tPlayer\tOpponents")
         for phase_id, phase_label in (
             ("opening", "Opening"),
             ("middlegame", "Middlegame"),
@@ -454,7 +457,7 @@ class PlayerStatsTextFormatter:
         ):
             player_time = format_clock_time(clock_stats.phase_move_seconds[phase_id], clock_time_config)
             opponent_time = format_clock_time(clock_stats.opponent_phase_move_seconds[phase_id], clock_time_config)
-            lines.append(f"{phase_label}: Player {player_time} · Opponents {opponent_time}")
+            lines.append(f"{phase_label}\t{player_time}\t{opponent_time}")
         for tc_label, accuracy, games in clock_stats.accuracy_by_time_control:
             lines.append(f"{tc_label}: {accuracy:.1f}% ({games})")
         return lines

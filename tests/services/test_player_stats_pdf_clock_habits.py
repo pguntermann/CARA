@@ -45,7 +45,7 @@ class TestPlayerStatsPdfClockHabits(unittest.TestCase):
 
     def test_clock_habit_rows_fit_a_single_pdf_column(self) -> None:
         service = PlayerStatsPDFService(self._config)
-        rows = service._clock_habit_rows(_clock_stats())
+        rows = service._clock_habit_summary_rows(_clock_stats()) + service._clock_habit_time_control_rows(_clock_stats())
         with tempfile.TemporaryDirectory() as tmp:
             writer = QPdfWriter(str(Path(tmp) / "width.pdf"))
             content_width = float(service._content_rect(writer).width())
@@ -89,3 +89,15 @@ class TestPlayerStatsPdfClockHabits(unittest.TestCase):
             )
         painter.end()
         self.assertGreater(long_end, short_end)
+
+    def test_phase_times_use_player_and_opponent_columns(self) -> None:
+        service = PlayerStatsPDFService(self._config)
+        rows = service._clock_habit_phase_rows(_clock_stats())
+        self.assertEqual(
+            rows,
+            [
+                ("Opening", "0:05", "0:05"),
+                ("Middlegame", "0:10.7", "0:11.6"),
+                ("Endgame", "0:07.3", "0:07.4"),
+            ],
+        )

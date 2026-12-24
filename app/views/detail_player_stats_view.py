@@ -6019,6 +6019,66 @@ class DetailPlayerStatsView(QWidget):
         )
         layout.addWidget(rule)
 
+    def _clock_habits_phase_table(
+        self,
+        clock_stats: Any,
+        phase_labels: Dict[str, Any],
+        labels: Dict[str, Any],
+        text_color: QColor,
+        header_color: QColor,
+        label_font: QFont,
+        value_font: QFont,
+        widgets_config: Dict[str, Any],
+    ) -> QGridLayout:
+        grid = QGridLayout()
+        grid.setSpacing(widgets_config["grid_spacing"])
+        grid.setContentsMargins(int(widgets_config["group_indent"]), 0, 0, 0)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(2, 1)
+
+        header_font = QFont(label_font)
+        header_font.setBold(True)
+        headers = (
+            (0, "", Qt.AlignmentFlag.AlignLeft),
+            (1, str(labels["player_phase_time"]), Qt.AlignmentFlag.AlignRight),
+            (2, str(labels["opponent_phase_time"]), Qt.AlignmentFlag.AlignRight),
+        )
+        for column, text, alignment in headers:
+            header = QLabel(text)
+            header.setFont(header_font)
+            header.setStyleSheet(
+                f"color: rgb({header_color.red()}, {header_color.green()}, {header_color.blue()}); "
+                "border: none; background: transparent;"
+            )
+            header.setAlignment(alignment | Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(header, 0, column)
+
+        for row, phase_id in enumerate(("opening", "middlegame", "endgame"), start=1):
+            phase = QLabel(str(phase_labels[phase_id]))
+            phase.setFont(label_font)
+            phase.setStyleSheet(
+                f"color: rgb({text_color.red()}, {text_color.green()}, {text_color.blue()}); "
+                "border: none; background: transparent;"
+            )
+            phase.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            grid.addWidget(phase, row, 0)
+
+            values = (
+                self._clock_time_text(clock_stats.phase_move_seconds[phase_id]),
+                self._clock_time_text(clock_stats.opponent_phase_move_seconds[phase_id]),
+            )
+            for column, text in enumerate(values, start=1):
+                value = QLabel(text)
+                value.setFont(value_font)
+                value.setStyleSheet(
+                    f"color: rgb({text_color.red()}, {text_color.green()}, {text_color.blue()}); "
+                    "border: none; background: transparent;"
+                )
+                value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                grid.addWidget(value, row, column)
+        return grid
+
     def _create_clock_habits_widget(
         self,
         clock_stats: Any,
@@ -6063,18 +6123,18 @@ class DetailPlayerStatsView(QWidget):
             border_color,
             widgets_config,
         )
-        phases = self._clock_habits_grid(widgets_config, indent=True)
-        for row, phase_id in enumerate(("opening", "middlegame", "endgame")):
-            player_time = self._clock_time_text(clock_stats.phase_move_seconds[phase_id])
-            opponent_time = self._clock_time_text(clock_stats.opponent_phase_move_seconds[phase_id])
-            self._add_stat_row(
-                phases,
-                row,
-                f"{phase_labels[phase_id]}:",
-                f"{labels['player_phase_time']} {player_time} · {labels['opponent_phase_time']} {opponent_time}",
-                label_font, value_font, text_color,
+        layout.addLayout(
+            self._clock_habits_phase_table(
+                clock_stats,
+                phase_labels,
+                labels,
+                text_color,
+                header_color,
+                label_font,
+                value_font,
+                widgets_config,
             )
-        layout.addLayout(phases)
+        )
 
         if clock_stats.accuracy_by_time_control:
             self._add_clock_habits_group_header(

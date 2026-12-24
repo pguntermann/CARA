@@ -312,15 +312,7 @@ class PlayerStatsPDFService(BasePDFReportService):
         clock_stats = getattr(stats, "clock_stats", None)
         if clock_stats is not None and clock_stats.games_with_clock > 0:
             if show("clock_habits", section_visibility):
-                y = self._draw_kv_section(
-                    painter,
-                    writer,
-                    content,
-                    y,
-                    "Clock Habits",
-                    self._clock_habit_rows(clock_stats),
-                    columns=1,
-                )
+                y = self._draw_clock_habits(painter, writer, content, y, clock_stats)
             if show("time_pressure", section_visibility) and clock_stats.pressure_bands:
                 y = self._draw_time_pressure_chart(painter, writer, content, y, clock_stats)
             if show("accuracy_vs_clock", section_visibility):
@@ -439,11 +431,10 @@ class PlayerStatsPDFService(BasePDFReportService):
 
         return format_clock_time(seconds, self.config["clock_time"])
 
-    def _clock_habit_rows(self, clock_stats: Any) -> List[Tuple[str, str]]:
+    def _clock_habit_summary_rows(self, clock_stats: Any) -> List[Tuple[str, str]]:
         labels = self.config["ui"]["panels"]["detail"]["player_stats"]["clock_stats"]["labels"]
-        phase_labels = self.config["ui"]["panels"]["detail"]["player_stats"]["clock_stats"]["phase_labels"]
         missing = self.config["clock_time"]["missing_value"]
-        rows: List[Tuple[str, str]] = [
+        return [
             (labels["median_move_time"], self._clock_time_text(clock_stats.median_move_seconds)),
             (
                 labels["fast_moves"],
@@ -454,19 +445,62 @@ class PlayerStatsPDFService(BasePDFReportService):
                 missing if clock_stats.long_think_share is None else f"{clock_stats.long_think_share:.1f}%",
             ),
         ]
-        for phase_id in ("opening", "middlegame", "endgame"):
-            rows.append(
-                (
-                    f"{labels['time_use_by_phase']} · {phase_labels[phase_id]}",
-                    (
-                        f"{labels['player_phase_time']} {self._clock_time_text(clock_stats.phase_move_seconds[phase_id])}"
-                        f" · {labels['opponent_phase_time']} {self._clock_time_text(clock_stats.opponent_phase_move_seconds[phase_id])}"
-                    ),
-                )
+
+    def _clock_habit_time_control_rows(self, clock_stats: Any) -> List[Tuple[str, str]]:
+        labels = self.config["ui"]["panels"]["detail"]["player_stats"]["clock_stats"]["labels"]
+        return [
+            (f"{labels['accuracy_by_time_control']} · {tc_label}", f"{accuracy:.1f}% ({games})")
+            for tc_label, accuracy, games in clock_stats.accuracy_by_time_control
+        ]
+
+    def _clock_habit_phase_rows(self, clock_stats: Any) -> List[Tuple[str, str, str]]:
+        phase_labels = self.config["ui"]["panels"]["detail"]["player_stats"]["clock_stats"]["phase_labels"]
+        return [
+            (
+                str(phase_labels[phase_id]),
+                self._clock_time_text(clock_stats.phase_move_seconds[phase_id]),
+                self._clock_time_text(clock_stats.opponent_phase_move_seconds[phase_id]),
             )
-        for tc_label, accuracy, games in clock_stats.accuracy_by_time_control:
-            rows.append((f"{labels['accuracy_by_time_control']} · {tc_label}", f"{accuracy:.1f}% ({games})"))
-        return rows
+            for phase_id in ("opening", "middlegame", "endgame")
+        ]
+
+    def _draw_clock_habits(
+        self,
+        painter: QPainter,
+        writer,
+        content: QRectF,
+        y: float,
+        clock_stats: Any,
+    ) -> float:
+        labels = self.config["ui"]["panels"]["detail"]["player_stats"]["clock_stats"]["labels"]
+        summary = self._clock_habit_summary_rows(clock_stats)
+        y = self._draw_kv_section(
+            painter, writer, content, y, "Clock Habits", summary, columns=1
+        )
+        caption_h = float(QFontMetrics(self._font_body_bold).height()) + 4.0
+        row_h = float(QFontMetrics(self._font_body).height()) + 4.0
+        table_h = row_h * (len(self._clock_habit_phase_rows(clock_stats)) + 1) + 8.0
+        y, _ = self._ensure_space(painter, writer, content, y, caption_h + table_h)
+        painter.setFont(self._font_body_bold)
+        painter.setPen(self._text)
+        painter.drawText(
+            QRectF(content.left(), y, content.width(), caption_h),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            str(labels["time_use_by_phase"]),
+        )
+        y += caption_h
+        y = self._draw_comparison_table(
+            painter,
+            content,
+            y,
+            str(labels["player_phase_time"]),
+            str(labels["opponent_phase_time"]),
+            self._clock_habit_phase_rows(clock_stats),
+        )
+        controls = self._clock_habit_time_control_rows(clock_stats)
+        if controls:
+            return self._draw_kv_rows(painter, writer, content, y, controls, columns=1)
+        return y
 
     def _draw_time_pressure_chart(
         self,
@@ -1182,6 +1216,20 @@ class PlayerStatsPDFService(BasePDFReportService):
         y = self._section_heading(
             painter, writer, content, y, title, keep_with=line_h * 3
         )
+        return self._draw_kv_rows(painter, writer, content, y, rows, columns=columns)
+
+    def _draw_kv_rows(
+        self,
+        painter: QPainter,
+        writer,
+        content: QRectF,
+        y: float,
+        rows: List[Tuple[str, str]],
+        *,
+        columns: int = 2,
+    ) -> float:
+        columns = 1 if int(columns) <= 1 else 2
+        line_h = float(QFontMetrics(self._font_body).height()) + 2.0
         column_gap = 12.0
         col_w = content.width() if columns == 1 else content.width() / 2.0 - 6.0
         label_w = col_w * 0.55
