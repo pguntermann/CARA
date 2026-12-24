@@ -1779,6 +1779,14 @@ class MainWindow(QMainWindow):
         """Handle game tags widget visibility change to update menu toggle."""
         self._update_game_tags_widget_action_state(show)
 
+    def _on_white_clock_widget_visibility_changed(self, show: bool) -> None:
+        """Handle white clock widget visibility change to update menu toggle."""
+        self._update_white_clock_widget_action_state(show)
+
+    def _on_black_clock_widget_visibility_changed(self, show: bool) -> None:
+        """Handle black clock widget visibility change to update menu toggle."""
+        self._update_black_clock_widget_action_state(show)
+
     def _on_castling_rights_widget_visibility_changed(self, show: bool) -> None:
         """Handle castling rights widget visibility change to update menu toggle."""
         self._update_castling_rights_widget_action_state(show)
@@ -1809,6 +1817,16 @@ class MainWindow(QMainWindow):
         """Update the game tags widget visibility menu action toggle state."""
         if hasattr(self, 'game_tags_widget_action'):
             self.game_tags_widget_action.setChecked(show)
+
+    def _update_white_clock_widget_action_state(self, show: bool) -> None:
+        """Update the white clock widget visibility menu action toggle state."""
+        if hasattr(self, "white_clock_widget_action"):
+            self.white_clock_widget_action.setChecked(show)
+
+    def _update_black_clock_widget_action_state(self, show: bool) -> None:
+        """Update the black clock widget visibility menu action toggle state."""
+        if hasattr(self, "black_clock_widget_action"):
+            self.black_clock_widget_action.setChecked(show)
 
     def _update_castling_rights_widget_action_state(self, show: bool) -> None:
         """Update the castling rights widget visibility menu action toggle state."""
@@ -4525,6 +4543,14 @@ class MainWindow(QMainWindow):
         show_game_tags_widget = board_visibility.get("show_game_tags_widget", True)
         board_model.set_show_game_tags_widget(show_game_tags_widget)
         self._update_game_tags_widget_action_state(show_game_tags_widget)
+
+        show_white_clock_widget = board_visibility.get("show_white_clock_widget", True)
+        board_model.set_show_white_clock_widget(show_white_clock_widget)
+        self._update_white_clock_widget_action_state(show_white_clock_widget)
+
+        show_black_clock_widget = board_visibility.get("show_black_clock_widget", True)
+        board_model.set_show_black_clock_widget(show_black_clock_widget)
+        self._update_black_clock_widget_action_state(show_black_clock_widget)
         
         board_model.set_widget_layout(board_visibility.get("widget_layout"))
         board_model.set_lock_widget_layout(bool(board_visibility.get("lock_widget_layout", False)))

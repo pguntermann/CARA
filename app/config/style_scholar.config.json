@@ -1355,6 +1355,82 @@
               "label_radius": 8
             }
           },
+          "clock_widget": {
+            "padding": [
+              8,
+              10,
+              8,
+              24
+            ],
+            "inner_padding": [
+              6,
+              10,
+              6,
+              10
+            ],
+            "border_radius": 5,
+            "border_width": 1,
+            "active_border_width": 2,
+            "minimum_width": 72,
+            "minimum_height": 28,
+            "row_spacing": 2,
+            "column_spacing": 8,
+            "label_font_family": {
+              "$ref": "$_FONT_FAMILY_PRIMARY"
+            },
+            "label_font_size": {
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
+            },
+            "label_font_weight": "bold",
+            "clock_font_family": {
+              "$ref": "$_FONT_FAMILY_MONO"
+            },
+            "clock_font_size": {
+              "$ref": "$_FONT_SIZE_BASE_LARGE"
+            },
+            "clock_font_weight": "bold",
+            "emt_font_family": {
+              "$ref": "$_FONT_FAMILY_MONO"
+            },
+            "emt_font_size": {
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
+            },
+            "emt_font_weight": "normal",
+            "white_background_color": {
+              "$ref": "$_COLOR_PARCHMENT_WHITE"
+            },
+            "white_text_color": {
+              "$ref": "$_COLOR_ESPRESSO_INK"
+            },
+            "white_emt_color": {
+              "$ref": "$_COLOR_DRIFTWOOD"
+            },
+            "white_border_color": [
+              196,
+              176,
+              148
+            ],
+            "white_active_border_color": {
+              "$ref": "$_COLOR_PATINA_GREEN"
+            },
+            "black_background_color": {
+              "$ref": "$_COLOR_NIGHT_BROWN"
+            },
+            "black_text_color": {
+              "$ref": "$_COLOR_PARCHMENT_WHITE"
+            },
+            "black_emt_color": [
+              196,
+              176,
+              148
+            ],
+            "black_border_color": {
+              "$ref": "$_COLOR_COCOA_BROWN"
+            },
+            "black_active_border_color": {
+              "$ref": "$_COLOR_PATINA_GREEN"
+            }
+          },
           "game_tags_widget": {
             "width": 170,
             "max_height": 0,

@@ -872,6 +872,8 @@
     "show_evaluation_bar": false,
     "show_material_widget": true,
     "show_game_tags_widget": true,
+    "show_white_clock_widget": true,
+    "show_black_clock_widget": true,
     "hide_other_arrows_during_plan_exploration": true,
     "use_straight_lines": true,
     "show_pv2_arrow": true,
@@ -885,7 +887,9 @@
       "material_widget": {"side": "right", "align": "start", "order": 0},
       "game_tags_widget": {"side": "right", "align": "start", "order": 1},
       "turn_indicator": {"side": "right", "align": "end", "order": 0},
-      "castling_rights_widget": {"side": "right", "align": "end", "order": 1}
+      "castling_rights_widget": {"side": "right", "align": "end", "order": 1},
+      "white_clock_widget": {"side": "bottom", "align": "end", "order": 0},
+      "black_clock_widget": {"side": "bottom", "align": "end", "order": 1}
     }
   },
   "game_tags": {

@@ -1269,6 +1269,98 @@
               "label_radius": 8
             }
           },
+          "clock_widget": {
+            "padding": [
+              8,
+              10,
+              8,
+              14
+            ],
+            "inner_padding": [
+              6,
+              10,
+              6,
+              10
+            ],
+            "border_radius": 5,
+            "border_width": 1,
+            "active_border_width": 2,
+            "minimum_width": 72,
+            "minimum_height": 28,
+            "row_spacing": 2,
+            "column_spacing": 8,
+            "label_font_family": {
+              "$ref": "$_FONT_FAMILY_PRIMARY"
+            },
+            "label_font_size": {
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
+            },
+            "label_font_weight": "bold",
+            "clock_font_family": {
+              "$ref": "$_FONT_FAMILY_MONO"
+            },
+            "clock_font_size": {
+              "$ref": "$_FONT_SIZE_BASE_LARGE"
+            },
+            "clock_font_weight": "bold",
+            "emt_font_family": {
+              "$ref": "$_FONT_FAMILY_MONO"
+            },
+            "emt_font_size": {
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
+            },
+            "emt_font_weight": "normal",
+            "white_background_color": [
+              236,
+              236,
+              232
+            ],
+            "white_text_color": [
+              28,
+              28,
+              30
+            ],
+            "white_emt_color": [
+              80,
+              80,
+              86
+            ],
+            "white_border_color": [
+              170,
+              170,
+              168
+            ],
+            "white_active_border_color": [
+              92,
+              176,
+              255
+            ],
+            "black_background_color": [
+              28,
+              28,
+              32
+            ],
+            "black_text_color": [
+              236,
+              236,
+              232
+            ],
+            "black_emt_color": [
+              176,
+              176,
+              180
+            ],
+            "black_border_color": [
+              70,
+              70,
+              76
+            ],
+            "black_active_border_color": [
+              92,
+              176,
+              255
+            ]
+          },
           "game_tags_widget": {
             "width": 170,
             "max_height": 0,

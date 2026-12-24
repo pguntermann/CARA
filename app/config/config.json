@@ -1,5 +1,17 @@
 {
   "version": "2.9.4",
+  "clock_time": {
+    "missing_value": "—",
+    "white_label": "White",
+    "black_label": "Black",
+    "remaining_label": "remaining",
+    "elapsed_label": "elapsed",
+    "seconds_per_minute": 60,
+    "seconds_per_hour": 3600,
+    "fraction_digits": 1,
+    "white_tooltip": "White clock. \"remaining\" is the time left after White's last move. \"elapsed\" is the time spent on that move.",
+    "black_tooltip": "Black clock. \"remaining\" is the time left after Black's last move. \"elapsed\" is the time spent on that move."
+  },
   "default_style_config": "app/config/style_default.config.json",
   "ui": {
     "welcome_dialog": {

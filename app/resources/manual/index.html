@@ -98,7 +98,8 @@
                                 <li><a href="#game-tags-widget">4.3.6 Game Tags Widget</a></li>
                                 <li><a href="#turn-indicator">4.3.7 Turn Indicator</a></li>
                                 <li><a href="#positional-heatmap">4.3.8 Positional Heatmap</a></li>
-                                <li><a href="#board-widget-layout">4.3.9 Board Widget Layout</a></li>
+                                <li><a href="#clock-widgets">4.3.9 Clock Widgets</a></li>
+                                <li><a href="#board-widget-layout">4.3.10 Board Widget Layout</a></li>
                             </ul>
                         </li>
                         <li><a href="#database-panel">4.4 Database Panel</a>
@@ -658,7 +659,7 @@
 
                 <p><strong>Context menu:</strong> You can also <strong>right-click</strong> on the chessboard to open a context menu with quick access to common actions. These entries mirror the corresponding options from the menu bar.</p>
 
-                <p>The evaluation bar, material widget, Game Tags widget, turn indicator, and castling-rights widget can be dragged around the board edges. See <a href="#board-widget-layout">section 4.3.9</a> for how to rearrange, lock, and reset this layout.</p>
+                <p>The evaluation bar, material widget, Game Tags widget, clock widgets, turn indicator, and castling-rights widget can be dragged around the board edges. See <a href="#board-widget-layout">section 4.3.10</a> for how to rearrange, lock, and reset this layout.</p>
                 
                 <p>The following visual indicators can be toggled on or off:</p>
                 <ul>
@@ -671,6 +672,7 @@
                     <li><strong>Best Alternative Move Arrow:</strong> Highlights superior moves found after analyzing the game with the Game Analysis function. The arrow appears once analysis has been performed and indicates when the played move was not optimal. Toggle with <code>Alt+A</code> / <code>⌥+A</code> or <span class="menu-item">Board → Show Best Alternative Move</span>.</li>
                     <li><strong>Move Classification Icons:</strong> Small badges on the played move's destination square showing the move assessment (e.g. book move, best move, good move, brilliant, inaccuracy, mistake, miss, blunder). Available once the game has been analyzed. Toggle with <code>Alt+4</code> / <code>⌥+4</code> or <span class="menu-item">Board → Show Move Classification Icons</span>.</li>
                     <li><strong>Game Tags:</strong> Shows or hides the <a href="#game-tagging">Game Tags widget</a> around the chessboard. Toggle with <span class="menu-item">Board → Show Game Tags</span>.</li>
+                    <li><strong>White Clock / Black Clock:</strong> Show or hide each clock widget. The widgets appear only when the active game contains encoded clock times. Toggle with <span class="menu-item">Board → Show White Clock</span> and <span class="menu-item">Board → Show Black Clock</span>.</li>
                     <li><strong>Positional Heatmap:</strong> Color-coded overlay showing positional factors (weak squares, passed pawns, outposts, piece activity, king safety). Toggle with <code>Alt+H</code> / <code>⌥+H</code> or <span class="menu-item">Board → Show Positional Heat-map</span>.</li>
                 </ul>
                 
@@ -685,7 +687,7 @@
                 <p>Toggle visibility with <code>Alt+I</code> / <code>⌥+I</code> or <span class="menu-item">Board → Show Game Info</span>.</p>
                 
                 <h5 id="evaluation-bar">4.3.3 Evaluation Bar</h5>
-                <p>The evaluation bar appears on the left side of the chessboard by default and shows the engine's evaluation of the current position. You can drag the bar to any edge of the board (see <a href="#board-widget-layout">section 4.3.9</a>). The bar uses white and black colors. On the left or right it is vertical: positive values (White advantage) are shown in white extending upward from the center, and negative values (Black advantage) are shown in black extending downward from the center. On the top or bottom it is horizontal: White's advantage grows leftward from the center, and Black's advantage grows rightward. The scale ranges from -1000 to +1000 centipawns, with division marks at 100, 200, 300, 500, and 1000 centipawns to help gauge the evaluation magnitude. Toggle with <code>Alt+E</code> / <code>⌥+E</code> or <span class="menu-item">Board → Show Evaluation Bar</span>. When the evaluation bar is shown, the status bar displays detailed engine information including the engine name, search depth, evaluation score, principal variation, and performance metrics such as nodes per second and hash table usage. The bar always evaluates the position currently shown on the board—including variation (sideline) positions when you navigate into them.</p>
+                <p>The evaluation bar appears on the left side of the chessboard by default and shows the engine's evaluation of the current position. You can drag the bar to any edge of the board (see <a href="#board-widget-layout">section 4.3.10</a>). The bar uses white and black colors. On the left or right it is vertical: positive values (White advantage) are shown in white extending upward from the center, and negative values (Black advantage) are shown in black extending downward from the center. On the top or bottom it is horizontal: White's advantage grows leftward from the center, and Black's advantage grows rightward. The scale ranges from -1000 to +1000 centipawns, with division marks at 100, 200, 300, 500, and 1000 centipawns to help gauge the evaluation magnitude. Toggle with <code>Alt+E</code> / <code>⌥+E</code> or <span class="menu-item">Board → Show Evaluation Bar</span>. When the evaluation bar is shown, the status bar displays detailed engine information including the engine name, search depth, evaluation score, principal variation, and performance metrics such as nodes per second and hash table usage. The bar always evaluates the position currently shown on the board—including variation (sideline) positions when you navigate into them.</p>
                 
                 <p><strong>Note:</strong> The evaluation bar requires a chess engine to be assigned to the evaluation task. See <a href="#configuring-engines">section 5.1</a> for instructions on configuring engines.</p>
                 
@@ -694,7 +696,7 @@
                 </div>
                 
                 <h5 id="material-widget">4.3.4 Material Widget</h5>
-                <p>The material widget appears in the upper right corner of the chessboard by default and shows captured pieces and the material difference between the two sides. The widget updates automatically as you navigate through the game. You can drag it to any edge of the board (see <a href="#board-widget-layout">section 4.3.9</a>). Toggle with <code>Alt+U</code> / <code>⌥+U</code> or <span class="menu-item">Board → Show Material</span>.</p>
+                <p>The material widget appears in the upper right corner of the chessboard by default and shows captured pieces and the material difference between the two sides. The widget updates automatically as you navigate through the game. You can drag it to any edge of the board (see <a href="#board-widget-layout">section 4.3.10</a>). Toggle with <code>Alt+U</code> / <code>⌥+U</code> or <span class="menu-item">Board → Show Material</span>.</p>
                 
                 <img src="screenshots/material_widget.png" alt="CARA Material Widget - Widget showing captured pieces and material difference in the default layout on the right side of the chessboard" style="max-width: 100%; height: auto; margin: 25px auto; border-radius: 5px; border: 1px solid rgb(60, 60, 65);" />
                 
@@ -708,16 +710,16 @@
                 <p>On the top or bottom, the same information is shown in a compact row layout.</p>
                 
                 <h5 id="castling-rights-widget">4.3.5 Castling Rights Widget</h5>
-                <p>The <strong>castling-rights widget</strong> shows which castling options are still available in the current position (KQ for White, kq for Black). It updates automatically as you navigate through the game. By default it sits toward the bottom of the right edge of the board. You can drag it to any edge (see <a href="#board-widget-layout">section 4.3.9</a>).</p>
+                <p>The <strong>castling-rights widget</strong> shows which castling options are still available in the current position (KQ for White, kq for Black). It updates automatically as you navigate through the game. By default it sits toward the bottom of the right edge of the board. You can drag it to any edge (see <a href="#board-widget-layout">section 4.3.10</a>).</p>
                 <p>Toggle visibility with <code>Alt+R</code> / <code>⌥+R</code> or <span class="menu-item">Board → Show Castling Rights</span>.</p>
                 
                 <h5 id="game-tags-widget">4.3.6 Game Tags Widget</h5>
-                <p>The <strong>Game Tags widget</strong> is shown around the chessboard and displays the tags assigned to the active game. By default it sits on the right edge, below the material widget. You can drag it to any edge (see <a href="#board-widget-layout">section 4.3.9</a>).</p>
+                <p>The <strong>Game Tags widget</strong> is shown around the chessboard and displays the tags assigned to the active game. By default it sits on the right edge, below the material widget. You can drag it to any edge (see <a href="#board-widget-layout">section 4.3.10</a>).</p>
                 <p>To show or hide the widget, use <span class="menu-item">Board → Show Game Tags</span> (see <a href="#board-menu">section 6.3</a>).</p>
                 <img src="screenshots/game_tags_widget.png" alt="CARA Game Tags widget - Board-attached widget showing tags for the active game as bubbles in the default layout on the right side of the chessboard" style="max-width: 100%; height: auto; margin: 25px auto; border-radius: 5px; border: 1px solid rgb(60, 60, 65);" />
 
                 <h5 id="turn-indicator">4.3.7 Turn Indicator</h5>
-                <p>The turn indicator shows which side is to move in the current position. By default it sits toward the bottom of the right edge of the board. You can drag it to any edge (see <a href="#board-widget-layout">section 4.3.9</a>). Toggle with <code>Alt+T</code> / <code>⌥+T</code> or <span class="menu-item">Board → Show Turn Indicator</span>.</p>
+                <p>The turn indicator shows which side is to move in the current position. By default it sits toward the bottom of the right edge of the board. You can drag it to any edge (see <a href="#board-widget-layout">section 4.3.10</a>). Toggle with <code>Alt+T</code> / <code>⌥+T</code> or <span class="menu-item">Board → Show Turn Indicator</span>.</p>
                 
                 <h5 id="positional-heatmap">4.3.8 Positional Heatmap</h5>
                 <p>The positional heatmap is a color-coded overlay that visualizes positional factors for each piece on the chessboard. It helps you quickly identify positional strengths and weaknesses by displaying colored gradients on squares containing pieces.<br>Toggle with <code>Alt+H</code> / <code>⌥+H</code> or <span class="menu-item">Board → Show Positional Heat-map</span>.</p>
@@ -754,8 +756,14 @@
                 </ul>
                 <p>This detailed information helps you understand why a piece is evaluated as strong or weak and which specific positional factors contribute to the assessment.</p>
 
-                <h5 id="board-widget-layout">4.3.9 Board Widget Layout</h5>
-                <p>The evaluation bar, material widget, Game Tags widget, turn indicator, and castling-rights widget can be placed around the chessboard. By default the evaluation bar is on the left, and the other four widgets are on the right: material and Game Tags toward the top, turn indicator and castling rights toward the bottom.</p>
+                <h5 id="clock-widgets">4.3.9 Clock Widgets</h5>
+                <p>When a game PGN encodes clock times, CARA shows a separate clock widget for White and for Black. By default both clocks sit at the bottom right of the board, with the White clock before the Black clock. Each clock can be dragged to any edge on its own (see <a href="#board-widget-layout">section 4.3.10</a>), and each side can be shown or hidden independently.</p>
+                <img src="screenshots/clock_widgets.png" alt="CARA Clock Widgets - White and Black clock widgets showing remaining time and elapsed move time" style="max-width: 100%; height: auto; margin: 25px auto; border-radius: 5px; border: 1px solid rgb(60, 60, 65);" />
+                <p>The widgets read the standard PGN annotations <code>[%clk]</code> (remaining time after the move) and <code>[%emt]</code> (elapsed time for that move). Each shown value is labeled <em>remaining</em> or <em>elapsed</em>. If a game contains both, the clock shows the remaining time and the elapsed time together. If it contains only one of them, the widget shows that value with the matching label. When remaining time is not encoded, CARA can calculate it from a simple <code>TimeControl</code> such as <code>300</code> or <code>300+3</code>, together with the elapsed times. Other time controls are left as elapsed time only.</p>
+                <p>Toggle the widgets with <code>Alt+W</code> / <code>⌥+W</code> for White, <code>Alt+K</code> / <code>⌥+K</code> for Black, or <span class="menu-item">Board → Show White Clock</span> and <span class="menu-item">Board → Show Black Clock</span>.</p>
+
+                <h5 id="board-widget-layout">4.3.10 Board Widget Layout</h5>
+                <p>The evaluation bar, material widget, Game Tags widget, clock widgets, turn indicator, and castling-rights widget can be placed around the chessboard. By default the evaluation bar is on the left, both clocks are at the bottom right, and the other four widgets are on the right: material and Game Tags toward the top, turn indicator and castling rights toward the bottom.</p>
                 <p>To move a widget, drag it with the left mouse button and drop it on the left, right, top, or bottom edge of the board. While you drag, CARA shows a dashed drop preview, dims the widget’s current slot, and displays the widget name next to the pointer. Each edge is divided into three attachment zones—start, center, and end—so you can pack widgets toward one end of the edge, center them, or pack them toward the other end. Several widgets on the same attachment are ordered along that edge.</p>
                 <p>You can start a drag from a Game Tags chip as well as from the widget background. A short click still leaves the chip in place; the drag begins only after the pointer moves a small distance. Right-clicking the Game Tags widget still opens the tag menu.</p>
                 <p>The layout is saved in your user settings and restored the next time you start CARA. To prevent accidental moves, use <span class="menu-item">Board → Lock widget layout</span>. To restore the default arrangement, use <span class="menu-item">Board → Reset widget layout</span>. Both commands are also available from the board context menu.</p>
@@ -925,7 +933,7 @@
                 
                 <h5 id="moves-list">4.5.1 Moves List</h5>
                 <p>The Moves List tab displays all moves in a table format with comprehensive per-move information: move notation, evaluations, move classifications, best move alternatives, Centipawn Loss (CPL) values, engine depth, material counts, FEN positions, and more. You can customize which columns are visible and their order using column profiles. The active move is highlighted as you navigate; click any move to jump to that position in the game. Access this tab using <span class="menu-item">View → Moves List</span> or press <code>F1</code>.</p>
-                <p id="editing-move-comments"><strong>Editing move comments:</strong> Main-line comments for White and Black half-moves are edited in a dedicated dialog. <strong>Double-click</strong> the <strong>Comment</strong> column for a row, or <strong>right-click</strong> that cell and choose <span class="menu-item">Edit Comments</span>. The same dialog opens from the PGN pane when you double-click a main-line comment, as described in <a href="#detail-panel">section 4.5</a>. The dialog shows the move number and SANs, with separate text areas for White's and Black's comments; if the game ends on White's move, the Black field is disabled. <strong>OK</strong> applies changes to the game's PGN; <strong>Cancel</strong> discards them. Save the database (for example <span class="menu-item">File → Save</span>) to persist changes to disk.</p>
+                <p id="editing-move-comments"><strong>Editing move comments:</strong> Main-line comments for White and Black half-moves are edited in a dedicated dialog. <strong>Double-click</strong> the <strong>Comment</strong> column for a row, or <strong>right-click</strong> that cell and choose <span class="menu-item">Edit Comments</span>. The same dialog opens from the PGN pane when you double-click a main-line comment, as described in <a href="#detail-panel">section 4.5</a>. The dialog shows the move number and SANs, with separate text areas for White's and Black's comments; if the game ends on White's move, the Black field is disabled. Clock tags such as <code>[%clk]</code> and <code>[%emt]</code> stay hidden in the dialog and are kept when the comment is saved. <strong>OK</strong> applies changes to the game's PGN; <strong>Cancel</strong> discards them. Save the database (for example <span class="menu-item">File → Save</span>) to persist changes to disk.</p>
                 
                 <img src="screenshots/moves_list.png" alt="CARA Moves List - Table view showing move notation, evaluations, classifications, CPL values, and other analysis columns" style="max-width: 100%; height: auto; margin: 25px auto; border-radius: 5px; border: 1px solid rgb(60, 60, 65);" />
                 
@@ -2340,7 +2348,7 @@
                 
                 <h5>6.3.5 Show Castling Rights</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+R</code> / <code>⌥+R</code></p>
-                <p>Toggles the display of the castling-rights widget (KQkq) around the board, showing which castling options are still available in the current position.<br>See <a href="#castling-rights-widget">section 4.3.5</a> and <a href="#board-widget-layout">section 4.3.9</a> for more information.</p>
+                <p>Toggles the display of the castling-rights widget (KQkq) around the board, showing which castling options are still available in the current position.<br>See <a href="#castling-rights-widget">section 4.3.5</a> and <a href="#board-widget-layout">section 4.3.10</a> for more information.</p>
                 
                 <h5>6.3.6 Show Material</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+U</code> / <code>⌥+U</code></p>
@@ -2348,56 +2356,64 @@
                 
                 <h5>6.3.7 Show Game Tags</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+G</code></p>
-                <p>Toggles the visibility of the <a href="#game-tagging">Game Tags widget</a> around the chessboard.<br>See <a href="#game-tags-widget">section 4.3.6</a> and <a href="#board-widget-layout">section 4.3.9</a> for more information.</p>
+                <p>Toggles the visibility of the <a href="#game-tagging">Game Tags widget</a> around the chessboard.<br>See <a href="#game-tags-widget">section 4.3.6</a> and <a href="#board-widget-layout">section 4.3.10</a> for more information.</p>
                 
-                <h5>6.3.8 Show Evaluation Bar</h5>
+                <h5>6.3.8 Show White Clock</h5>
+                <p><strong>Shortcut:</strong> <code>Alt+W</code> / <code>⌥+W</code></p>
+                <p>Toggles the White clock widget. The widget appears only when the active game contains encoded clock times.<br>See <a href="#clock-widgets">section 4.3.9</a> and <a href="#board-widget-layout">section 4.3.10</a> for more information.</p>
+
+                <h5>6.3.9 Show Black Clock</h5>
+                <p><strong>Shortcut:</strong> <code>Alt+K</code> / <code>⌥+K</code></p>
+                <p>Toggles the Black clock widget. The widget appears only when the active game contains encoded clock times.<br>See <a href="#clock-widgets">section 4.3.9</a> and <a href="#board-widget-layout">section 4.3.10</a> for more information.</p>
+
+                <h5>6.3.10 Show Evaluation Bar</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+E</code> / <code>⌥+E</code></p>
                 <p>Toggles the display of the evaluation bar showing the engine's assessment of the current position.<br>See <a href="#evaluation-bar">section 4.3.3</a> for more information.</p>
                 
-                <h5>6.3.9 Show Positional Heat-map</h5>
+                <h5>6.3.11 Show Positional Heat-map</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+H</code> / <code>⌥+H</code></p>
                 <p>Toggles the display of the positional heatmap overlay showing positional factors through color-coded gradients.<br>See <a href="#positional-heatmap">section 4.3.8</a> for detailed information.</p>
                 
-                <h5>6.3.10 Show Played Move</h5>
+                <h5>6.3.12 Show Played Move</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+P</code> / <code>⌥+P</code></p>
                 <p>Toggles the display of an arrow on the chessboard indicating the last move played in the game.</p>
                 
-                <h5>6.3.11 Show Best Next Move</h5>
+                <h5>6.3.13 Show Best Next Move</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+B</code> / <code>⌥+B</code></p>
                 <p>Toggles the display of an arrow showing the engine's best recommended move (PV1) from manual analysis.</p>
                 
-                <h5>6.3.12 Show Next Best Move (PV2)</h5>
+                <h5>6.3.14 Show Next Best Move (PV2)</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+2</code> / <code>⌥+2</code></p>
                 <p>Toggles the display of an arrow showing the engine's second-best recommended move (PV2) from manual analysis.</p>
                 
-                <h5>6.3.13 Show Next Best Move (PV3)</h5>
+                <h5>6.3.15 Show Next Best Move (PV3)</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+3</code> / <code>⌥+3</code></p>
                 <p>Toggles the display of an arrow showing the engine's third-best recommended move (PV3) from manual analysis.</p>
                 
-                <h5>6.3.14 Show Best Alternative Move</h5>
+                <h5>6.3.16 Show Best Alternative Move</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+A</code> / <code>⌥+A</code></p>
                 <p>Toggles the display of an arrow showing the best alternative move found during game analysis (the move that should have been played instead of the actual move).</p>
 
-                <h5>6.3.15 Show Move Classification Icons</h5>
+                <h5>6.3.17 Show Move Classification Icons</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+4</code> / <code>⌥+4</code></p>
                 <p>Toggles small badges on the played move's destination square that show the move assessment (e.g. book move, best move, good move, brilliant, inaccuracy, mistake, miss, blunder). Available once the game has been analyzed.</p>
 
-                <h5>6.3.16 Show Annotations Layer</h5>
+                <h5>6.3.18 Show Annotations Layer</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+L</code> / <code>⌥+L</code></p>
                 <p>Toggles the visibility of the annotations layer on the chessboard, showing or hiding all custom annotations (text, arrows, circles, squares).<br>See <a href="#adding-annotations">section 5.8</a> for more information.</p>
 
-                <h5>6.3.17 Path trajectory style</h5>
+                <h5>6.3.19 Path trajectory style</h5>
                 <p>Selects the visual style for piece trajectory lines displayed during positional plan exploration:</p>
                 <ul>
                     <li><strong>Straight:</strong> Trajectory lines are drawn as straight segments between squares.</li>
                     <li><strong>Bezier:</strong> Trajectory lines are drawn as smooth Bezier curves connecting squares.</li>
                 </ul>
 
-                <h5>6.3.18 Lock widget layout</h5>
-                <p>Toggles whether the board widgets can be dragged. When locked, the current arrangement stays fixed until you unlock it.<br>See <a href="#board-widget-layout">section 4.3.9</a> for more information.</p>
+                <h5>6.3.20 Lock widget layout</h5>
+                <p>Toggles whether the board widgets can be dragged. When locked, the current arrangement stays fixed until you unlock it.<br>See <a href="#board-widget-layout">section 4.3.10</a> for more information.</p>
 
-                <h5>6.3.19 Reset widget layout</h5>
-                <p>Restores the default arrangement: evaluation bar on the left; material, Game Tags, turn indicator, and castling rights on the right.<br>See <a href="#board-widget-layout">section 4.3.9</a> for more information.</p>
+                <h5>6.3.21 Reset widget layout</h5>
+                <p>Restores the default arrangement: evaluation bar on the left; both clocks at the bottom right; material, Game Tags, turn indicator, and castling rights on the right.<br>See <a href="#board-widget-layout">section 4.3.10</a> for more information.</p>
             </div>
 
             <!-- Game tags menu -->
@@ -2975,6 +2991,8 @@
                     <li><code>Alt+E</code> / <code>⌥+E</code>: Toggle evaluation bar</li>
                     <li><code>Alt+U</code> / <code>⌥+U</code>: Toggle material widget</li>
                     <li><code>Alt+G</code>: Toggle Game Tags widget</li>
+                    <li><code>Alt+W</code> / <code>⌥+W</code>: Toggle White clock widget</li>
+                    <li><code>Alt+K</code> / <code>⌥+K</code>: Toggle Black clock widget</li>
                     <li><code>Alt+H</code> / <code>⌥+H</code>: Toggle positional heatmap</li>
                     <li><code>Alt+P</code> / <code>⌥+P</code>: Toggle played move arrow</li>
                     <li><code>Alt+B</code> / <code>⌥+B</code>: Toggle best next move arrow (PV1)</li>
