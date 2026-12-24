@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -313,8 +314,8 @@ class TestTooltipStyleBoardFlag(unittest.TestCase):
             MoveLinkTip(title="12. Nf3", subtitle=description, details=(("CPL", "18"),)),
             is_flipped=False,
         )
-        self.assertLessEqual(popup._subtitle.width(), 280)
         self.assertGreater(popup._subtitle.height(), popup._title.height())
+        self.assertLessEqual(popup._subtitle.geometry().right(), popup.rect().right())
         self.assertFalse(popup._title.geometry().intersects(popup._subtitle.geometry()))
         self._assert_values_share_a_column(popup)
         popup.hide()
@@ -325,17 +326,25 @@ class TestTooltipStyleBoardFlag(unittest.TestCase):
         popup = self._arrow_popup(show_alternative=False)
         anchor = QLabel("21. b6")
         anchor.show()
-        popup.present(
-            anchor,
-            MoveLinkTip(
-                title="21. b6",
-                subtitle="Miss",
-                fen="rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
-                arrow_uci="e2e4",
-                alternative_uci="d2d4",
-            ),
-            is_flipped=False,
-        )
+        arrows_off = {
+            "move_link_played": True,
+            "move_link_best_alternative": False,
+        }
+        with patch(
+            "app.services.user_settings_service.UserSettingsService.get_miniature_board_arrows",
+            return_value=arrows_off,
+        ):
+            popup.present(
+                anchor,
+                MoveLinkTip(
+                    title="21. b6",
+                    subtitle="Miss",
+                    fen="rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+                    arrow_uci="e2e4",
+                    alternative_uci="d2d4",
+                ),
+                is_flipped=False,
+            )
         arrows = popup._board._arrows
         self.assertEqual([move.uci() for move, _color in arrows], ["e2e4"])
         self.assertEqual(list(arrows[0][1]), [255, 255, 0])

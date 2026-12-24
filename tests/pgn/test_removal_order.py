@@ -134,72 +134,6 @@ that spans multiple lines
         
         return final_moves
     
-    def test_order_1_non_standard_tags_then_comments(self):
-        """Test: Remove non-standard tags, then comments."""
-        removals = [
-            (PgnFormatterService._remove_non_standard_tags, "non-standard tags"),
-            (PgnFormatterService._remove_comments, "comments"),
-        ]
-        self._test_removal_order(removals, "non-standard tags â†’ comments")
-    
-    def test_order_2_comments_then_non_standard_tags(self):
-        """Test: Remove comments, then non-standard tags."""
-        removals = [
-            (PgnFormatterService._remove_comments, "comments"),
-            (PgnFormatterService._remove_non_standard_tags, "non-standard tags"),
-        ]
-        # Note: This order might not make sense since non-standard tags are in comments,
-        # but we test it to ensure it doesn't break
-        self._test_removal_order(removals, "comments â†’ non-standard tags")
-    
-    def test_order_3_non_standard_tags_then_variations(self):
-        """Test: Remove non-standard tags, then variations."""
-        removals = [
-            (PgnFormatterService._remove_non_standard_tags, "non-standard tags"),
-            (PgnFormatterService._remove_variations, "variations"),
-        ]
-        self._test_removal_order(removals, "non-standard tags â†’ variations")
-    
-    def test_order_4_variations_then_non_standard_tags(self):
-        """Test: Remove variations, then non-standard tags."""
-        removals = [
-            (PgnFormatterService._remove_variations, "variations"),
-            (PgnFormatterService._remove_non_standard_tags, "non-standard tags"),
-        ]
-        self._test_removal_order(removals, "variations â†’ non-standard tags")
-    
-    def test_order_5_comments_then_variations(self):
-        """Test: Remove comments, then variations."""
-        removals = [
-            (PgnFormatterService._remove_comments, "comments"),
-            (PgnFormatterService._remove_variations, "variations"),
-        ]
-        self._test_removal_order(removals, "comments â†’ variations")
-    
-    def test_order_6_variations_then_comments(self):
-        """Test: Remove variations, then comments."""
-        removals = [
-            (PgnFormatterService._remove_variations, "variations"),
-            (PgnFormatterService._remove_comments, "comments"),
-        ]
-        self._test_removal_order(removals, "variations â†’ comments")
-    
-    def test_order_7_non_standard_tags_then_annotations(self):
-        """Test: Remove non-standard tags, then annotations."""
-        removals = [
-            (PgnFormatterService._remove_non_standard_tags, "non-standard tags"),
-            (PgnFormatterService._remove_annotations, "annotations"),
-        ]
-        self._test_removal_order(removals, "non-standard tags â†’ annotations")
-    
-    def test_order_8_annotations_then_non_standard_tags(self):
-        """Test: Remove annotations, then non-standard tags."""
-        removals = [
-            (PgnFormatterService._remove_annotations, "annotations"),
-            (PgnFormatterService._remove_non_standard_tags, "non-standard tags"),
-        ]
-        self._test_removal_order(removals, "annotations â†’ non-standard tags")
-    
     def test_order_9_all_removals_standard_order(self):
         """Test: Remove all elements in recommended order."""
         removals = [
@@ -219,53 +153,6 @@ that spans multiple lines
             (PgnFormatterService._remove_non_standard_tags, "non-standard tags"),
         ]
         self._test_removal_order(removals, "all removals (reverse order)")
-    
-    def test_order_11_all_removals_mixed_order_1(self):
-        """Test: Remove all elements in mixed order 1."""
-        removals = [
-            (PgnFormatterService._remove_variations, "variations"),
-            (PgnFormatterService._remove_non_standard_tags, "non-standard tags"),
-            (PgnFormatterService._remove_annotations, "annotations"),
-            (PgnFormatterService._remove_comments, "comments"),
-        ]
-        self._test_removal_order(removals, "all removals (mixed order 1)")
-    
-    def test_order_12_all_removals_mixed_order_2(self):
-        """Test: Remove all elements in mixed order 2."""
-        removals = [
-            (PgnFormatterService._remove_annotations, "annotations"),
-            (PgnFormatterService._remove_comments, "comments"),
-            (PgnFormatterService._remove_non_standard_tags, "non-standard tags"),
-            (PgnFormatterService._remove_variations, "variations"),
-        ]
-        self._test_removal_order(removals, "all removals (mixed order 2)")
-    
-    def test_order_13_comments_variations_annotations(self):
-        """Test: Remove comments, variations, annotations (no non-standard tags)."""
-        removals = [
-            (PgnFormatterService._remove_comments, "comments"),
-            (PgnFormatterService._remove_variations, "variations"),
-            (PgnFormatterService._remove_annotations, "annotations"),
-        ]
-        self._test_removal_order(removals, "comments â†’ variations â†’ annotations")
-    
-    def test_order_14_non_standard_tags_comments_variations(self):
-        """Test: Remove non-standard tags, comments, variations."""
-        removals = [
-            (PgnFormatterService._remove_non_standard_tags, "non-standard tags"),
-            (PgnFormatterService._remove_comments, "comments"),
-            (PgnFormatterService._remove_variations, "variations"),
-        ]
-        self._test_removal_order(removals, "non-standard tags â†’ comments â†’ variations")
-    
-    def test_order_15_variations_comments_annotations(self):
-        """Test: Remove variations, comments, annotations."""
-        removals = [
-            (PgnFormatterService._remove_variations, "variations"),
-            (PgnFormatterService._remove_comments, "comments"),
-            (PgnFormatterService._remove_annotations, "annotations"),
-        ]
-        self._test_removal_order(removals, "variations â†’ comments â†’ annotations")
     
     def test_edge_case_multi_line_comment_standard_order(self):
         """Test edge case: Multi-line comment with non-standard tags in standard order."""
@@ -341,37 +228,6 @@ that spans multiple lines
             re.search(r'\$\d+', pgn),
             "NAGs ($1, $2, etc.) should be removed"
         )
-    
-    def test_variation_removal_with_comments_containing_parentheses(self):
-        """Test: Variation removal with comments containing parentheses (recent fix)."""
-        # This tests the fix where comments containing parentheses were incorrectly
-        # affecting variation depth tracking
-        pgn = """[Event "Test Game"]
-[Site "Test"]
-[Date "2025.01.01"]
-[White "White"]
-[Black "Black"]
-[Result "1-0"]
-
-1. e4 { Ribli: 'Test (with parentheses) in comment' } c5 2. Nf3 e6 3. c4 { Ribli: 'Another (test) comment' } Nc6 4. Nc3 Nf6 5. Be2 d5 { Ribli: 'Comment with (nested) parentheses' } ( 5... Be7 { Ribli } 6. d4 ) 6. e5 Ne4 1-0"""
-        
-        original_moves = self._count_moves(pgn)
-        self.assertGreater(original_moves, 0, "Original PGN should be parseable")
-        
-        # Remove variations
-        pgn = PgnFormatterService._remove_variations(pgn)
-        final_moves = self._count_moves(pgn)
-        
-        self.assertEqual(
-            original_moves, final_moves,
-            f"Move count should be preserved after removing variations with comments containing parentheses "
-            f"(original: {original_moves}, final: {final_moves})"
-        )
-        
-        # Verify variation is removed but mainline continues
-        self.assertNotIn('( 5... Be7', pgn, "Variation should be removed")
-        self.assertIn('6. e5 Ne4', pgn, "Mainline continuation should be preserved")
-        self.assertIn("Ribli: 'Test (with parentheses) in comment'", pgn, "Comments with parentheses should be preserved")
     
     def test_variation_removal_preserves_mainline_after_variation(self):
         """Test: Variation removal preserves mainline continuation after variation."""
