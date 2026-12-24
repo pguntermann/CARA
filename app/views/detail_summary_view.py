@@ -54,6 +54,14 @@ from app.views.widgets.kpi_explain_popup import (
     KpiExplainPopup,
     build_kpi_tip,
 )
+from app.services.clock_time_service import format_clock_time
+from app.services.game_summary_clock_service import (
+    GameSummaryClock,
+    SideClockSummary,
+    build_game_summary_clock,
+    critical_time_pressure_mark,
+    longest_think_move_label,
+)
 
 if TYPE_CHECKING:
     from app.controllers.game_summary_controller import GameSummaryController
@@ -2044,6 +2052,8 @@ class DetailSummaryView(QWidget):
             "This game's analysis can't be read. Please re-analyze the game to view the Game Summary.",
         )
         
+        self._clock_cache_pgn: Optional[str] = None
+        self._clock_cache: Optional[GameSummaryClock] = None
         self._setup_ui()
         self._set_disabled_placeholder_visible(True, self.placeholder_text_not_analyzed)
         
@@ -2564,7 +2574,8 @@ class DetailSummaryView(QWidget):
             white_stats_widget = self._create_player_stats_widget(
                 white_name, self.current_summary.white_stats, 
                 text_color, label_font, value_font, section_bg_color, border_color,
-                is_white=True
+                is_white=True,
+                clock_side=self._clock_side(True),
             )
             stats_layout.addWidget(white_stats_widget, 1)
         
@@ -2573,7 +2584,8 @@ class DetailSummaryView(QWidget):
             black_stats_widget = self._create_player_stats_widget(
                 black_name, self.current_summary.black_stats,
                 text_color, label_font, value_font, section_bg_color, border_color,
-                is_white=False
+                is_white=False,
+                clock_side=self._clock_side(False),
             )
             stats_layout.addWidget(black_stats_widget, 1)
         
@@ -2845,10 +2857,29 @@ class DetailSummaryView(QWidget):
         header.setStyleSheet(f"color: rgb({color.red()}, {color.green()}, {color.blue()}); border: none;")
         self.content_layout.addWidget(header)
     
+    def _active_game_pgn(self) -> str:
+        if self._game_model and self._game_model.active_game:
+            return str(self._game_model.active_game.pgn or "")
+        return ""
+
+    def _game_clock(self) -> Optional[GameSummaryClock]:
+        pgn = self._active_game_pgn()
+        if pgn != self._clock_cache_pgn:
+            self._clock_cache_pgn = pgn
+            self._clock_cache = build_game_summary_clock(pgn)
+        return self._clock_cache
+
+    def _clock_side(self, is_white: bool) -> Optional[SideClockSummary]:
+        clock = self._game_clock()
+        if clock is None:
+            return None
+        return clock.white if is_white else clock.black
+
     def _create_player_stats_widget(self, player_name: str, stats,
                                     text_color: QColor, label_font: QFont, value_font: QFont,
                                     bg_color: QColor, border_color: QColor,
-                                    is_white: bool = True) -> QWidget:
+                                    is_white: bool = True,
+                                    clock_side: Optional[SideClockSummary] = None) -> QWidget:
         """Create a widget displaying player statistics.
         
         Args:
@@ -2965,6 +2996,41 @@ class DetailSummaryView(QWidget):
             value_alignment=Qt.AlignmentFlag.AlignRight,
             kpi_id="blunder_rate", kpi_value=float(blunder_rate),
         )
+        if clock_side is not None:
+            labels = summary_config["clock_statistics"]
+            clock_cfg = self.config["clock_time"]
+            clock_rows = []
+            if clock_side.median_move_seconds is not None:
+                clock_rows.append((str(labels["median_move_time"]), clock_side.median_move_seconds))
+            row = 9
+            has_clock_rows = (
+                clock_side.median_move_seconds is not None
+                or clock_side.longest_think_seconds is not None
+                or clock_side.remaining_at_end is not None
+            )
+            if has_clock_rows:
+                self._add_stat_separator(grid, 8, elo_separator_cfg, border_color)
+            if clock_side.median_move_seconds is not None:
+                self._add_stat_row(
+                    grid, row, str(labels["median_move_time"]),
+                    format_clock_time(clock_side.median_move_seconds, clock_cfg),
+                    label_font, value_font, text_color,
+                    value_alignment=Qt.AlignmentFlag.AlignRight,
+                )
+                row += 1
+            if clock_side.longest_think_seconds is not None:
+                self._add_longest_think_row(
+                    grid, row, str(labels["longest_think"]), clock_side,
+                    label_font, value_font, text_color, grid_spacing,
+                )
+                row += 1
+            if clock_side.remaining_at_end is not None:
+                self._add_stat_row(
+                    grid, row, str(labels["remaining_at_end"]),
+                    format_clock_time(clock_side.remaining_at_end, clock_cfg),
+                    label_font, value_font, text_color,
+                    value_alignment=Qt.AlignmentFlag.AlignRight,
+                )
         
         layout.addLayout(grid)
         layout.addStretch()
@@ -3064,6 +3130,59 @@ class DetailSummaryView(QWidget):
         value.setAlignment(value_alignment | Qt.AlignmentFlag.AlignVCenter)
         value.setStyleSheet(f"color: rgb({text_color.red()}, {text_color.green()}, {text_color.blue()}); border: none;")
         grid.addWidget(value, row, 1)
+
+    def _add_longest_think_row(
+        self,
+        grid: QGridLayout,
+        row: int,
+        label_text: str,
+        clock_side: SideClockSummary,
+        label_font: QFont,
+        value_font: QFont,
+        text_color: QColor,
+        spacing: int,
+    ) -> None:
+        label = QLabel(label_text)
+        label.setFont(label_font)
+        label.setStyleSheet(
+            f"color: rgb({text_color.red()}, {text_color.green()}, {text_color.blue()}); border: none;"
+        )
+        grid.addWidget(label, row, 0)
+
+        value_host = QWidget()
+        value_host.setStyleSheet("background: transparent; border: none;")
+        value_layout = QHBoxLayout(value_host)
+        value_layout.setContentsMargins(0, 0, 0, 0)
+        value_layout.setSpacing(spacing)
+        value_layout.addStretch()
+        time_text = format_clock_time(clock_side.longest_think_seconds, self.config["clock_time"])
+        time_label = QLabel(time_text)
+        time_label.setFont(value_font)
+        time_label.setStyleSheet(
+            f"color: rgb({text_color.red()}, {text_color.green()}, {text_color.blue()}); border: none;"
+        )
+        value_layout.addWidget(time_label)
+        move_text = longest_think_move_label(clock_side)
+        if move_text and clock_side.longest_think_ply is not None:
+            ply = int(clock_side.longest_think_ply)
+            move_number = (ply + 1) // 2
+            is_white = ply % 2 == 1
+            move_label = ClickableMoveLabel(
+                move_text, move_number, is_white, self._game_controller
+            )
+            move_label.setFont(value_font)
+            move_label.setFrameShape(QLabel.Shape.NoFrame)
+            move_label.setStyleSheet(
+                f"QLabel {{ color: rgb({text_color.red()}, {text_color.green()}, {text_color.blue()}); "
+                f"border: none; background: transparent; padding: 0px; margin: 0px; "
+                f"text-decoration: underline; }}"
+            )
+            tip = str(
+                self.config["ui"]["panels"]["detail"]["summary"]["clock_statistics"]["longest_think_tip"]
+            ).format(time=time_text)
+            self._attach_half_move_tip(move_label, move_number, is_white, description=tip)
+            value_layout.addWidget(move_label)
+        grid.addWidget(value_host, row, 1)
     
     def _create_classification_widget(
         self,
@@ -3602,6 +3721,9 @@ class DetailSummaryView(QWidget):
             
             # Assessment part (e.g., " (Blunder, CPL: 9463)")
             assessment_text = f" ({assessment}, CPL: {cpl:.0f})"
+            pressure_mark = critical_time_pressure_mark(move, self.config)
+            if pressure_mark:
+                assessment_text = f" ({assessment}, CPL: {cpl:.0f}, {pressure_mark})"
             assessment_label = QLabel(assessment_text)
             assessment_label.setFont(value_font)
             assessment_label.setStyleSheet(label_qss)
@@ -4352,7 +4474,7 @@ class DetailSummaryView(QWidget):
         
         from app.utils.summary_text_formatter import SummaryTextFormatter
         text = SummaryTextFormatter.format_section(
-            self.current_summary, section_name, white_name, black_name, self.config
+            self.current_summary, section_name, white_name, black_name, self.config, self._game_clock()
         )
         
         if text:
@@ -4380,7 +4502,7 @@ class DetailSummaryView(QWidget):
         
         from app.utils.summary_text_formatter import SummaryTextFormatter
         text = SummaryTextFormatter.format_full_summary(
-            self.current_summary, white_name, black_name, self.config
+            self.current_summary, white_name, black_name, self.config, self._game_clock()
         )
         
         if text:

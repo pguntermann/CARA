@@ -86,6 +86,12 @@
           "evaluation_graph": {
             "scale_cap_cp": 1000.0
           },
+          "clock_statistics": {
+            "median_move_time": "Median move time:",
+            "longest_think": "Longest think:",
+            "longest_think_tip": "Thought for {time}",
+            "remaining_at_end": "Clock at end:"
+          },
           "phase_analysis": {
             "opening_moves": 15,
             "endgame_moves": 10
@@ -103,7 +109,10 @@
             "worst_count": 3,
             "best_count": 3,
             "missed_tactics_count": 99,
-            "missed_tactics_display_count": 99
+            "missed_tactics_display_count": 99,
+            "clock_tip_think": "Think time",
+            "clock_tip_remaining": "Clock before move",
+            "time_pressure_mark": "low time"
           }
         },
         "kpi_statistics": {

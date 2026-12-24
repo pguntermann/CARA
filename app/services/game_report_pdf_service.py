@@ -24,6 +24,13 @@ from PyQt6.QtGui import (
 
 from app.models.database_model import GameData
 from app.models.moveslist_model import MoveData
+from app.services.clock_time_service import format_clock_time
+from app.services.game_summary_clock_service import (
+    GameSummaryClock,
+    build_game_summary_clock,
+    critical_time_pressure_mark,
+    longest_think_move_label,
+)
 from app.services.game_summary_service import (
     GameSummary,
     AccuracyProgressXScale,
@@ -795,7 +802,10 @@ class GameReportPDFService(BasePDFReportService):
         y = content.top()
         y = self._draw_report_header(painter, content, y, game, white_name, black_name)
 
-        y = self._draw_overview_card(painter, writer, content, y, summary, white_name, black_name, game)
+        clock = build_game_summary_clock(game.pgn if game is not None else "")
+        y = self._draw_overview_card(
+            painter, writer, content, y, summary, white_name, black_name, game, clock
+        )
         y = self._draw_evaluation_chart(painter, writer, content, y, summary)
         y = self._draw_accuracy_chart(painter, writer, content, y, summary)
         y = self._draw_classification_table(painter, writer, content, y, summary, white_name, black_name)
@@ -877,6 +887,7 @@ class GameReportPDFService(BasePDFReportService):
         white_name: str,
         black_name: str,
         game: Optional[GameData],
+        clock: Optional[GameSummaryClock] = None,
     ) -> float:
         """Overview card: accuracy hero row + merged KPI comparison table."""
         ws, bs = summary.white_stats, summary.black_stats
@@ -889,6 +900,33 @@ class GameReportPDFService(BasePDFReportService):
             ("Top3-Move Accuracy", self._fmt_pct(ws.top3_move_percentage), self._fmt_pct(bs.top3_move_percentage)),
             ("Blunder Rate", self._fmt_pct(ws.blunder_rate), self._fmt_pct(bs.blunder_rate)),
         ]
+        if clock is not None:
+            labels = self.config["ui"]["panels"]["detail"]["summary"]["clock_statistics"]
+            clock_cfg = self.config["clock_time"]
+            clock_rows = (
+                ("median_move_time", clock.white.median_move_seconds, clock.black.median_move_seconds),
+                ("longest_think", clock.white.longest_think_seconds, clock.black.longest_think_seconds),
+                ("remaining_at_end", clock.white.remaining_at_end, clock.black.remaining_at_end),
+            )
+            for key, white_value, black_value in clock_rows:
+                if white_value is None and black_value is None:
+                    continue
+                white_text = format_clock_time(white_value, clock_cfg)
+                black_text = format_clock_time(black_value, clock_cfg)
+                if key == "longest_think":
+                    white_move = longest_think_move_label(clock.white)
+                    black_move = longest_think_move_label(clock.black)
+                    if white_move:
+                        white_text = f"{white_text}  {white_move}"
+                    if black_move:
+                        black_text = f"{black_text}  {black_move}"
+                kpi_rows.append(
+                    (
+                        str(labels[key]).rstrip(":"),
+                        white_text,
+                        black_text,
+                    )
+                )
         pad = 12.0
         accuracy_h = 58.0
         row_h = 14.0
@@ -1617,6 +1655,9 @@ class GameReportPDFService(BasePDFReportService):
                 # Worst: assessment · CPL. Best: assessment · CP gain. Missed: assessment.
                 if kind == "worst":
                     meta = f"{assessment} · CPL {cpl_s}"
+                    pressure_mark = critical_time_pressure_mark(move, self.config)
+                    if pressure_mark:
+                        meta = f"{meta} · {pressure_mark}"
                 elif kind == "best":
                     meta = f"{assessment} · {format_best_move_stat(move)}"
                 else:

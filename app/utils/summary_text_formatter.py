@@ -5,6 +5,13 @@ matching exactly what is displayed in the UI sections.
 """
 
 from typing import Any, Dict, List, Optional
+from app.services.clock_time_service import format_clock_time
+from app.services.game_summary_clock_service import (
+    GameSummaryClock,
+    SideClockSummary,
+    critical_time_pressure_mark,
+    longest_think_move_label,
+)
 from app.services.game_summary_service import (
     GameSummary, PlayerStatistics, PhaseStatistics, CriticalMove, GameHighlight,
     critical_moments_display_counts,
@@ -13,11 +20,30 @@ from app.services.game_summary_service import (
 )
 
 
+def _worst_move_line(
+    index: int,
+    move_notation: str,
+    assessment: str,
+    cpl: float,
+    move: CriticalMove,
+    config: Optional[Dict[str, Any]],
+) -> str:
+    mark = critical_time_pressure_mark(move, config) if config is not None else ""
+    suffix = f", {mark}" if mark else ""
+    return f"  {index}. {move_notation} ({assessment}, CPL: {cpl:.0f}{suffix})"
+
+
 class SummaryTextFormatter:
     """Formats game summary data as plain text matching the UI display."""
     
     @staticmethod
-    def format_key_statistics(summary: GameSummary, white_name: str, black_name: str) -> List[str]:
+    def format_key_statistics(
+        summary: GameSummary,
+        white_name: str,
+        black_name: str,
+        clock: Optional[GameSummaryClock] = None,
+        config: Optional[Dict[str, Any]] = None,
+    ) -> List[str]:
         """Format key statistics section matching the UI display.
         
         Args:
@@ -50,6 +76,7 @@ class SummaryTextFormatter:
             lines.append(f"  Best Move %: {best_move_pct:.1f}%")
             lines.append(f"  Top3-Move Accuracy: {top3_move_pct:.1f}%")
             lines.append(f"  Blunder Rate: {blunder_rate:.1f}%")
+            lines.extend(SummaryTextFormatter._clock_stat_lines(clock.white if clock else None, config))
         
         if summary.black_stats:
             lines.append(f"\n{black_name} (Black):")
@@ -69,7 +96,33 @@ class SummaryTextFormatter:
             lines.append(f"  Best Move %: {best_move_pct:.1f}%")
             lines.append(f"  Top3-Move Accuracy: {top3_move_pct:.1f}%")
             lines.append(f"  Blunder Rate: {blunder_rate:.1f}%")
+            lines.extend(SummaryTextFormatter._clock_stat_lines(clock.black if clock else None, config))
         
+        return lines
+
+    @staticmethod
+    def _clock_stat_lines(
+        side: Optional[SideClockSummary],
+        config: Optional[Dict[str, Any]],
+    ) -> List[str]:
+        if side is None or config is None:
+            return []
+        labels = config["ui"]["panels"]["detail"]["summary"]["clock_statistics"]
+        clock_cfg = config["clock_time"]
+        lines = []
+        if side.median_move_seconds is not None:
+            lines.append(
+                f"  {labels['median_move_time']} {format_clock_time(side.median_move_seconds, clock_cfg)}"
+            )
+        if side.longest_think_seconds is not None:
+            think = format_clock_time(side.longest_think_seconds, clock_cfg)
+            move = longest_think_move_label(side)
+            value = f"{think}  {move}" if move else think
+            lines.append(f"  {labels['longest_think']} {value}")
+        if side.remaining_at_end is not None:
+            lines.append(
+                f"  {labels['remaining_at_end']} {format_clock_time(side.remaining_at_end, clock_cfg)}"
+            )
         return lines
     
     @staticmethod
@@ -257,7 +310,9 @@ class SummaryTextFormatter:
                 move_notation = move.move_notation if move.move_notation else "N/A"
                 assessment = move.assessment if move.assessment else "N/A"
                 cpl = move.cpl if move.cpl is not None else 0.0
-                lines.append(f"  {i}. {move_notation} ({assessment}, CPL: {cpl:.0f})")
+                lines.append(
+                    _worst_move_line(i, move_notation, assessment, cpl, move, config)
+                )
                 if move.best_move:
                     lines.append(f"     Best: {move.best_move}")
         
@@ -286,7 +341,9 @@ class SummaryTextFormatter:
                 move_notation = move.move_notation if move.move_notation else "N/A"
                 assessment = move.assessment if move.assessment else "N/A"
                 cpl = move.cpl if move.cpl is not None else 0.0
-                lines.append(f"  {i}. {move_notation} ({assessment}, CPL: {cpl:.0f})")
+                lines.append(
+                    _worst_move_line(i, move_notation, assessment, cpl, move, config)
+                )
                 if move.best_move:
                     lines.append(f"     Best: {move.best_move}")
         
@@ -318,6 +375,7 @@ class SummaryTextFormatter:
         white_name: str,
         black_name: str,
         config: Optional[Dict[str, Any]] = None,
+        clock: Optional[GameSummaryClock] = None,
     ) -> str:
         """Format a specific section as text.
         
@@ -336,7 +394,9 @@ class SummaryTextFormatter:
         
         if section_name == "Key Statistics":
             # Skip the header line from format_key_statistics
-            section_lines = SummaryTextFormatter.format_key_statistics(summary, white_name, black_name)
+            section_lines = SummaryTextFormatter.format_key_statistics(
+                summary, white_name, black_name, clock, config
+            )
             lines.extend(section_lines[2:])  # Skip "Key Statistics" and "--------------"
         elif section_name == "Move Classification":
             # Skip the header line from format_move_classification
@@ -365,6 +425,7 @@ class SummaryTextFormatter:
         white_name: str,
         black_name: str,
         config: Optional[Dict[str, Any]] = None,
+        clock: Optional[GameSummaryClock] = None,
     ) -> str:
         """Format the full summary as text.
         
@@ -380,7 +441,9 @@ class SummaryTextFormatter:
         lines.append("Game Summary\n" + "=" * 12 + "\n")
         
         # Add all sections
-        lines.extend(SummaryTextFormatter.format_key_statistics(summary, white_name, black_name))
+        lines.extend(SummaryTextFormatter.format_key_statistics(
+            summary, white_name, black_name, clock, config
+        ))
         lines.append("")
         lines.extend(SummaryTextFormatter.format_move_classification(summary, white_name, black_name))
         lines.append("")
