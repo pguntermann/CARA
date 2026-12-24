@@ -251,7 +251,7 @@ class ChessBoardWidget(QWidget):
         # Turn indicator
         indicator_config = board_config.get('turn_indicator', {})
         self.indicator_size = indicator_config.get('size', 16)
-        self.indicator_padding = indicator_config.get('padding', [0, 0, 10, 10])
+        self.indicator_padding = indicator_config.get('padding', [0, 0, 10, 14])
         self.indicator_white_color = indicator_config.get('white_color', [250, 250, 250])
         self.indicator_black_color = indicator_config.get('black_color', [40, 40, 40])
         
@@ -737,7 +737,7 @@ class ChessBoardWidget(QWidget):
                 return int(tags_padding[3])
             return 10
         if widget_id == "castling_rights_widget":
-            pad = board_config.get("castling_rights_widget", {}).get("padding", [0, 0, 0, 10])
+            pad = board_config.get("castling_rights_widget", {}).get("padding", [0, 0, 0, 14])
             if isinstance(pad, list) and len(pad) == 4:
                 return int(pad[3])
             return 10

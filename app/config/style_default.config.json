@@ -903,7 +903,7 @@
               0,
               0,
               10,
-              10
+              14
             ],
             "white_color": {
               "$ref": "$_COLOR_WHITE"
@@ -925,7 +925,7 @@
               0,
               0,
               0,
-              10
+              14
             ],
             "gap_to_turn_indicator": 12,
             "gone_text": "-",

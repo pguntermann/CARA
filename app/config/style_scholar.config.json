@@ -1033,7 +1033,7 @@
               0,
               0,
               10,
-              10
+              24
             ],
             "white_color": {
               "$ref": "$_COLOR_LATTE_DOT"
@@ -1055,7 +1055,7 @@
               0,
               0,
               0,
-              10
+              24
             ],
             "gap_to_turn_indicator": 12,
             "gone_text": "-",
@@ -1362,7 +1362,7 @@
               10,
               10,
               15,
-              28
+              24
             ],
             "flow_spacing": 6,
             "chip": {
