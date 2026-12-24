@@ -51,7 +51,7 @@ class MainPanel(QWidget):
         self._game_model: Optional[GameModel] = None
         self._game_controller = game_controller
         self._evaluation_model = evaluation_model
-        self._game_info_center_mode: str = GAME_INFO_CENTER_IN_VIEW
+        self._game_info_center_mode: str = GAME_INFO_CENTER_OVER_BOARD
         self._board_resize_notifier: Optional[_ChessboardResizeNotifier] = None
         self._setup_ui()
         
@@ -108,10 +108,10 @@ class MainPanel(QWidget):
     
     def set_game_info_center_mode(self, mode: str) -> None:
         """``center_in_view`` or ``center_over_board`` (see ``GAME_INFO_CENTER_*``)."""
-        if mode == GAME_INFO_CENTER_OVER_BOARD:
-            self._game_info_center_mode = GAME_INFO_CENTER_OVER_BOARD
-        else:
+        if mode == GAME_INFO_CENTER_IN_VIEW:
             self._game_info_center_mode = GAME_INFO_CENTER_IN_VIEW
+        else:
+            self._game_info_center_mode = GAME_INFO_CENTER_OVER_BOARD
         self._update_game_info_center_margins()
 
     def resizeEvent(self, event) -> None:  # type: ignore[no-untyped-def]

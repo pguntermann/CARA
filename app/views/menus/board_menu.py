@@ -240,9 +240,9 @@ def setup_board_menu(mw, menu_bar: QMenuBar) -> None:
     game_info_center_menu.addAction(mw.game_info_center_over_board_action)
     mw.game_info_center_mode_group.addAction(mw.game_info_center_over_board_action)
 
-    gic_mode = board_visibility.get("game_info_center_mode", "center_in_view")
+    gic_mode = board_visibility.get("game_info_center_mode", "center_over_board")
     if gic_mode not in ("center_in_view", "center_over_board"):
-        gic_mode = "center_in_view"
+        gic_mode = "center_over_board"
     mw.game_info_center_in_view_action.setChecked(gic_mode == "center_in_view")
     mw.game_info_center_over_board_action.setChecked(gic_mode == "center_over_board")
 

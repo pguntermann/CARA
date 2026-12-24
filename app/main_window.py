@@ -3658,7 +3658,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "game_info_center_mode_group"):
             return
         if mode not in ("center_in_view", "center_over_board"):
-            mode = "center_in_view"
+            mode = "center_over_board"
         self.game_info_center_mode_group.blockSignals(True)
         try:
             self.game_info_center_in_view_action.setChecked(mode == "center_in_view")
@@ -4591,9 +4591,9 @@ class MainWindow(QMainWindow):
             if chessboard is not None and hasattr(chessboard, "set_board_animations_enabled"):
                 chessboard.set_board_animations_enabled(bool(enable_board_animations))
         
-        game_info_center_mode = board_visibility.get("game_info_center_mode", "center_in_view")
+        game_info_center_mode = board_visibility.get("game_info_center_mode", "center_over_board")
         if game_info_center_mode not in ("center_in_view", "center_over_board"):
-            game_info_center_mode = "center_in_view"
+            game_info_center_mode = "center_over_board"
         if hasattr(self, "main_panel"):
             self.main_panel.set_game_info_center_mode(game_info_center_mode)
         self._sync_game_info_center_menu_actions(game_info_center_mode)
