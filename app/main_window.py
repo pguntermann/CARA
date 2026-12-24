@@ -974,6 +974,10 @@ class MainWindow(QMainWindow):
         """Open blunders for the current player in a Search Results tab."""
         self._open_significant_moves_in_search_results("blunders")
 
+    def _open_pressure_blunders_in_search_results(self) -> None:
+        """Open blunders played with little remaining clock in a Search Results tab."""
+        self._open_significant_moves_in_search_results("pressure_blunders")
+
     def _open_significant_moves_in_search_results(self, move_type: str) -> None:
         """Open brilliant moves, misses, or blunders in a Search Results tab."""
         if not hasattr(self, "database_panel"):
@@ -986,15 +990,19 @@ class MainWindow(QMainWindow):
             cfg = significant_config.get("brilliant_moves") or player_stats_config.get("brilliant_moves", {})
         elif move_type == "misses":
             cfg = significant_config.get("misses", {})
+        elif move_type == "pressure_blunders":
+            cfg = significant_config["pressure_blunders"]
         else:
             cfg = significant_config.get("blunders", {})
-        max_moves = int(cfg.get("max_moves", 999))
+        max_moves = int(cfg.get("max_moves", 999)) if move_type != "pressure_blunders" else int(cfg["max_moves"])
 
         stats_controller = self.controller.get_player_stats_controller()
         if move_type == "brilliant":
             items = stats_controller.get_top_brilliant_moves_with_sources_and_ply(max_moves)
         elif move_type == "misses":
             items = stats_controller.get_top_misses_with_sources_and_ply(max_moves)
+        elif move_type == "pressure_blunders":
+            items = stats_controller.get_pressure_blunders_with_sources_and_ply(max_moves)
         else:
             items = stats_controller.get_top_blunders_with_sources_and_ply(max_moves)
         if not items:
@@ -2003,6 +2011,7 @@ class MainWindow(QMainWindow):
                 self.detail_panel.player_stats_view._on_open_brilliant_moves_in_search_results = self._open_brilliant_moves_in_search_results
                 self.detail_panel.player_stats_view._on_open_misses_in_search_results = self._open_misses_in_search_results
                 self.detail_panel.player_stats_view._on_open_blunders_in_search_results = self._open_blunders_in_search_results
+                self.detail_panel.player_stats_view._on_open_pressure_blunders_in_search_results = self._open_pressure_blunders_in_search_results
             # Inject selected-games callback for Player Stats "Selected games (Active/All)" source
             player_stats_controller = self.controller.get_player_stats_controller()
             player_stats_controller.set_get_selected_games_callback(

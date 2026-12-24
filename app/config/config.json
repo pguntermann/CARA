@@ -262,6 +262,9 @@
             },
             "blunders": {
               "max_moves": 999
+            },
+            "pressure_blunders": {
+              "max_moves": 999
             }
           },
           "analysis_coverage": {
@@ -348,7 +351,73 @@
           "accuracy_vs_progress_chart": {
             "enabled": true,
             "progress_bins": 21,
-            "show_bin_data_markers": true
+            "show_bin_data_markers": true,
+            "reverse_x": false,
+            "x_ticks": [0, 25, 50, 75, 100],
+            "empty_text": "No data",
+            "player_legend_label": "Player",
+            "opponent_legend_label": "Opponents",
+            "hover_player_template": "Player: {accuracy}% at {x}% game progress",
+            "hover_opponent_template": "Opponents: {accuracy}%",
+            "hover_single_template": "{accuracy}% accuracy at {x}% game progress"
+          },
+          "accuracy_vs_clock_chart": {
+            "enabled": true,
+            "show_bin_data_markers": true,
+            "reverse_x": true,
+            "x_ticks": [100, 75, 50, 25, 0],
+            "empty_text": "No data",
+            "player_legend_label": "Player",
+            "opponent_legend_label": "Opponents",
+            "hover_player_template": "Player: {accuracy}% at {x}% remaining clock",
+            "hover_opponent_template": "Opponents: {accuracy}%",
+            "hover_single_template": "{accuracy}% accuracy at {x}% remaining clock"
+          },
+          "time_pressure_chart": {
+            "enabled": true,
+            "y_ticks": [0, 25, 50, 75, 100],
+            "y_max": 100,
+            "empty_text": "No data",
+            "player_legend_label": "Player",
+            "opponent_legend_label": "Opponents"
+          },
+          "clock_stats": {
+            "remaining_bins": 21,
+            "comfortable_min_remaining_fraction": 0.30,
+            "low_min_remaining_fraction": 0.10,
+            "fast_move_max_seconds": 5,
+            "long_think_min_seconds": 60,
+            "min_games_with_clock": 1,
+            "unknown_time_control_label": "Unknown",
+            "unavailable_message": "Clock sections need analyzed games with encoded clock times.",
+            "band_labels": {
+              "comfortable": "Comfortable",
+              "low": "Low time",
+              "critical": "Critical"
+            },
+            "phase_labels": {
+              "opening": "Opening",
+              "middlegame": "Middlegame",
+              "endgame": "Endgame"
+            },
+            "labels": {
+              "games_with_clock": "Games with clock data",
+              "critical_accuracy": "Accuracy at critical clock",
+              "median_move_time": "Median move time",
+              "fast_moves": "Fast moves",
+              "long_thinks": "Long thinks",
+              "time_use_by_phase": "Time use by phase",
+              "player_phase_time": "Player",
+              "opponent_phase_time": "Opponents",
+              "accuracy_by_time_control": "Accuracy by time control",
+              "band": "Remaining clock",
+              "moves": "Moves",
+              "accuracy": "Accuracy",
+              "opponent_accuracy": "Opponents",
+              "average_cpl": "Average CPL",
+              "blunder_rate": "Blunder rate",
+              "pressure_blunders": "Blunders with little time left"
+            }
           },
           "time_series": {
             "min_games_with_full_date": 4,

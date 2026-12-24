@@ -309,6 +309,33 @@ class PlayerStatsPDFService(BasePDFReportService):
                 getattr(stats, "opponent_accuracy_by_progress", None) or [],
             )
 
+        clock_stats = getattr(stats, "clock_stats", None)
+        if clock_stats is not None and clock_stats.games_with_clock > 0:
+            if show("clock_habits", section_visibility):
+                y = self._draw_kv_section(
+                    painter,
+                    writer,
+                    content,
+                    y,
+                    "Clock Habits",
+                    self._clock_habit_rows(clock_stats),
+                    columns=1,
+                )
+            if show("time_pressure", section_visibility) and clock_stats.pressure_bands:
+                y = self._draw_time_pressure_chart(painter, writer, content, y, clock_stats)
+            if show("accuracy_vs_clock", section_visibility):
+                y = self._draw_progress_chart(
+                    painter,
+                    writer,
+                    content,
+                    y,
+                    "Accuracy over Remaining Clock",
+                    clock_stats.accuracy_by_remaining,
+                    clock_stats.opponent_accuracy_by_remaining,
+                    reverse_x=True,
+                    x_axis_title="Remaining clock",
+                )
+
         if show("accuracy_progression", section_visibility):
             y = self._draw_time_series_section(
                 painter,
@@ -400,7 +427,197 @@ class PlayerStatsPDFService(BasePDFReportService):
         rows.append(("Top 3 move %", f"{top3:.1f}%"))
         blunder = ps.blunder_rate if ps.blunder_rate is not None else 0.0
         rows.append(("Blunder rate", f"{blunder:.1f}%"))
+        clock_stats = getattr(stats, "clock_stats", None)
+        if clock_stats is not None and clock_stats.games_with_clock > 0:
+            rows.append(("Games with clock data", str(clock_stats.games_with_clock)))
+            if clock_stats.critical_accuracy is not None:
+                rows.append(("Accuracy at critical clock", f"{clock_stats.critical_accuracy:.1f}%"))
         return rows
+
+    def _clock_time_text(self, seconds: Optional[float]) -> str:
+        from app.services.clock_time_service import format_clock_time
+
+        return format_clock_time(seconds, self.config["clock_time"])
+
+    def _clock_habit_rows(self, clock_stats: Any) -> List[Tuple[str, str]]:
+        labels = self.config["ui"]["panels"]["detail"]["player_stats"]["clock_stats"]["labels"]
+        phase_labels = self.config["ui"]["panels"]["detail"]["player_stats"]["clock_stats"]["phase_labels"]
+        missing = self.config["clock_time"]["missing_value"]
+        rows: List[Tuple[str, str]] = [
+            (labels["median_move_time"], self._clock_time_text(clock_stats.median_move_seconds)),
+            (
+                labels["fast_moves"],
+                missing if clock_stats.fast_move_share is None else f"{clock_stats.fast_move_share:.1f}%",
+            ),
+            (
+                labels["long_thinks"],
+                missing if clock_stats.long_think_share is None else f"{clock_stats.long_think_share:.1f}%",
+            ),
+        ]
+        for phase_id in ("opening", "middlegame", "endgame"):
+            rows.append(
+                (
+                    f"{labels['time_use_by_phase']} · {phase_labels[phase_id]}",
+                    (
+                        f"{labels['player_phase_time']} {self._clock_time_text(clock_stats.phase_move_seconds[phase_id])}"
+                        f" · {labels['opponent_phase_time']} {self._clock_time_text(clock_stats.opponent_phase_move_seconds[phase_id])}"
+                    ),
+                )
+            )
+        for tc_label, accuracy, games in clock_stats.accuracy_by_time_control:
+            rows.append((f"{labels['accuracy_by_time_control']} · {tc_label}", f"{accuracy:.1f}% ({games})"))
+        return rows
+
+    def _draw_time_pressure_chart(
+        self,
+        painter: QPainter,
+        writer,
+        content: QRectF,
+        y: float,
+        clock_stats: Any,
+    ) -> float:
+        bands = list(clock_stats.pressure_bands)
+        if not bands:
+            return y
+        chart_cfg = self.config["ui"]["panels"]["detail"]["player_stats"]["time_pressure_chart"]
+        chart_h = self._chart_height
+        area_h = chart_h + 22.0
+        legend_h = max(
+            float(chart_cfg["legend_swatch"]),
+            float(QFontMetrics(self._font_caption).height()),
+        ) + 4.0
+        block_h = area_h + legend_h + 6.0
+        y = self._section_heading(
+            painter, writer, content, y, "Accuracy under Time Pressure", keep_with=block_h
+        )
+        y, _ = self._ensure_space(painter, writer, content, y, block_h)
+        area = QRectF(content.left(), y, content.width(), area_h)
+        self._paint_time_pressure_bars(painter, area, bands, chart_cfg)
+        y = self._draw_time_pressure_legend(painter, content, area.bottom() + 4.0, chart_cfg)
+        return y + 6.0
+
+    def _paint_time_pressure_bars(
+        self,
+        painter: QPainter,
+        outer: QRectF,
+        bands: Sequence[Any],
+        chart_cfg: Dict[str, Any],
+    ) -> None:
+        player_rgb = chart_cfg["player_bar_color"]
+        opponent_rgb = chart_cfg["opponent_bar_color"]
+        player_color = QColor(int(player_rgb[0]), int(player_rgb[1]), int(player_rgb[2]))
+        opponent_color = QColor(int(opponent_rgb[0]), int(opponent_rgb[1]), int(opponent_rgb[2]))
+        y_max = float(chart_cfg["y_max"])
+        y_ticks = [float(value) for value in chart_cfg["y_ticks"]]
+        painter.setFont(self._font_caption)
+        metrics = QFontMetrics(self._font_caption)
+        line_h = float(metrics.height())
+        padding = chart_cfg["padding"]
+        pad_l = float(padding[0])
+        pad_t = float(padding[1])
+        pad_r = float(padding[2])
+        pad_b = float(padding[3])
+        plot = QRectF(
+            outer.left() + pad_l,
+            outer.top() + pad_t,
+            max(line_h, outer.width() - pad_l - pad_r),
+            max(line_h, outer.height() - pad_t - pad_b),
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._card)
+        painter.drawRect(outer)
+        painter.setPen(QPen(self._chart_grid, 0.7))
+        for tick in y_ticks:
+            yy = plot.bottom() - (tick / y_max) * plot.height()
+            painter.drawLine(int(plot.left()), int(yy), int(plot.right()), int(yy))
+            painter.setPen(self._muted)
+            label = f"{tick:.0f}%"
+            painter.drawText(
+                QRectF(
+                    outer.left(),
+                    yy - line_h / 2.0,
+                    pad_l - float(chart_cfg["y_axis_label_spacing"]),
+                    line_h,
+                ),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                label,
+            )
+            painter.setPen(QPen(self._chart_grid, 0.7))
+
+        group_width = plot.width() / len(bands)
+        group_gap = group_width * float(chart_cfg["group_gap_ratio"])
+        usable = max(0.0, group_width - group_gap)
+        pair_gap = usable * float(chart_cfg["bar_pair_gap_ratio"])
+        bar_width = max(0.0, (usable - pair_gap) / 2.0)
+        for index, band in enumerate(bands):
+            group_left = plot.left() + index * group_width + group_gap / 2.0
+            self._paint_pressure_bar(painter, group_left, bar_width, band.accuracy, plot, y_max, player_color)
+            self._paint_pressure_bar(
+                painter,
+                group_left + bar_width + pair_gap,
+                bar_width,
+                band.opponent_accuracy,
+                plot,
+                y_max,
+                opponent_color,
+            )
+            painter.setPen(self._muted)
+            painter.drawText(
+                QRectF(group_left, plot.bottom() + 2.0, usable, line_h),
+                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+                str(band.label),
+            )
+
+    def _draw_time_pressure_legend(
+        self,
+        painter: QPainter,
+        content: QRectF,
+        y: float,
+        chart_cfg: Dict[str, Any],
+    ) -> float:
+        swatch = float(chart_cfg["legend_swatch"])
+        gap = float(chart_cfg["legend_gap"])
+        metrics = QFontMetrics(self._font_caption)
+        row_h = max(swatch, float(metrics.height()))
+        items = (
+            (chart_cfg["player_bar_color"], str(chart_cfg["player_legend_label"])),
+            (chart_cfg["opponent_bar_color"], str(chart_cfg["opponent_legend_label"])),
+        )
+        x = content.left()
+        painter.setFont(self._font_caption)
+        for rgb, label in items:
+            color = QColor(int(rgb[0]), int(rgb[1]), int(rgb[2]))
+            swatch_y = y + (row_h - swatch) / 2.0
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            painter.drawRect(QRectF(x, swatch_y, swatch, swatch))
+            x += swatch + gap
+            painter.setPen(self._muted)
+            label_w = float(metrics.horizontalAdvance(label))
+            painter.drawText(
+                QRectF(x, y, label_w, row_h),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                label,
+            )
+            x += label_w + gap * 2.0
+        return y + row_h
+
+    def _paint_pressure_bar(
+        self,
+        painter: QPainter,
+        x: float,
+        width: float,
+        accuracy: Optional[float],
+        plot: QRectF,
+        y_max: float,
+        color: QColor,
+    ) -> None:
+        if accuracy is None or width <= 0 or y_max <= 0:
+            return
+        height = max(0.0, min(y_max, float(accuracy)) / y_max) * plot.height()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawRect(QRectF(x, plot.bottom() - height, width, height))
 
     @staticmethod
     def _elide(text: str, font: QFont, max_width: float) -> str:
@@ -939,6 +1156,16 @@ class PlayerStatsPDFService(BasePDFReportService):
             painter, content, y, left_label, right_label, rows
         )
 
+    def _kv_text_height(self, painter: QPainter, text: str, width: float, font: QFont) -> float:
+        painter.setFont(font)
+        flags = int(
+            Qt.AlignmentFlag.AlignLeft
+            | Qt.AlignmentFlag.AlignTop
+            | Qt.TextFlag.TextWordWrap
+        )
+        bounds = painter.boundingRect(QRectF(0.0, 0.0, max(1.0, width), 1000.0), flags, text)
+        return max(float(bounds.height()), float(QFontMetrics(font).height()))
+
     def _draw_kv_section(
         self,
         painter: QPainter,
@@ -947,35 +1174,45 @@ class PlayerStatsPDFService(BasePDFReportService):
         y: float,
         title: str,
         rows: List[Tuple[str, str]],
+        *,
+        columns: int = 2,
     ) -> float:
+        columns = 1 if int(columns) <= 1 else 2
         line_h = float(QFontMetrics(self._font_body).height()) + 2.0
         y = self._section_heading(
             painter, writer, content, y, title, keep_with=line_h * 3
         )
-        col_w = content.width() / 2.0 - 6.0
+        column_gap = 12.0
+        col_w = content.width() if columns == 1 else content.width() / 2.0 - 6.0
         label_w = col_w * 0.55
-        for i, (label, value) in enumerate(rows):
-            y, _ = self._ensure_space(painter, writer, content, y, line_h)
-            col = i % 2
-            if col == 0 and i + 1 == len(rows):
-                # last odd item spans conceptually left column only
-                pass
-            x = content.left() + col * (col_w + 12.0)
-            row_y = y
-            self._draw_text_line(
-                painter, label, x, row_y, label_w, self._font_body, self._muted
-            )
-            self._draw_text_line(
-                painter,
-                value,
-                x + label_w,
-                row_y,
-                col_w - label_w,
-                self._font_body_bold,
-                self._text,
-            )
-            if col == 1 or i + 1 == len(rows):
-                y += line_h
+        value_w = col_w - label_w
+        index = 0
+        while index < len(rows):
+            pair = rows[index:index + columns]
+            row_h = line_h
+            for label, value in pair:
+                row_h = max(
+                    row_h,
+                    self._kv_text_height(painter, label, label_w, self._font_body) + 2.0,
+                    self._kv_text_height(painter, value, value_w, self._font_body_bold) + 2.0,
+                )
+            y, _ = self._ensure_space(painter, writer, content, y, row_h)
+            for col, (label, value) in enumerate(pair):
+                x = content.left() + col * (col_w + column_gap)
+                self._draw_text_line(
+                    painter, label, x, y, label_w, self._font_body, self._muted
+                )
+                self._draw_text_line(
+                    painter,
+                    value,
+                    x + label_w,
+                    y,
+                    value_w,
+                    self._font_body_bold,
+                    self._text,
+                )
+            y += row_h
+            index += columns
         return y + 4.0
 
     def _draw_text_section(
@@ -1326,6 +1563,9 @@ class PlayerStatsPDFService(BasePDFReportService):
         title: str,
         player_series: Sequence,
         opponent_series: Sequence,
+        *,
+        reverse_x: bool = False,
+        x_axis_title: str = "Game duration",
     ) -> float:
         pts = self._series_xy(player_series)
         if len(pts) < 2:
@@ -1348,15 +1588,26 @@ class PlayerStatsPDFService(BasePDFReportService):
             area,
             series,
             x_domain=(0.0, 100.0),
-            x_ticks=[
-                (0.0, "0%"),
-                (25.0, "25%"),
-                (50.0, "50%"),
-                (75.0, "75%"),
-                (100.0, "100%"),
-            ],
-            x_axis_title="Game duration",
+            x_ticks=(
+                [
+                    (100.0, "100%"),
+                    (75.0, "75%"),
+                    (50.0, "50%"),
+                    (25.0, "25%"),
+                    (0.0, "0%"),
+                ]
+                if reverse_x
+                else [
+                    (0.0, "0%"),
+                    (25.0, "25%"),
+                    (50.0, "50%"),
+                    (75.0, "75%"),
+                    (100.0, "100%"),
+                ]
+            ),
+            x_axis_title=x_axis_title,
             y_axis_title="Accuracy",
+            reverse_x=reverse_x,
         )
         y = area.bottom() + 4.0
         y = self._draw_text_line(
@@ -1810,6 +2061,7 @@ class PlayerStatsPDFService(BasePDFReportService):
         legend: Optional[Sequence[Tuple[str, QColor]]] = None,
         y_suffix: str = "%",
         y_max_cap: Optional[float] = 100.0,
+        reverse_x: bool = False,
     ) -> None:
         """Draw a framed line chart with gridlines and axis labels.
 
@@ -1909,6 +2161,8 @@ class PlayerStatsPDFService(BasePDFReportService):
         painter.drawRect(outer)
 
         def map_x(xv: float) -> float:
+            if reverse_x:
+                return plot.left() + (max_x - xv) / (max_x - min_x) * plot.width()
             return plot.left() + (xv - min_x) / (max_x - min_x) * plot.width()
 
         def map_y(yv: float) -> float:
@@ -2995,6 +3249,7 @@ class PlayerStatsPDFService(BasePDFReportService):
             ("Brilliant", "Brilliant", list(payload.get("brilliant") or [])),
             ("Misses", "Miss", list(payload.get("misses") or [])),
             ("Blunders", "Blunder", list(payload.get("blunders") or [])),
+            ("Blunders with little time left", "Blunder", list(payload.get("pressure_blunders") or [])),
         ]
         categories = [(title, key, rows) for title, key, rows in categories if rows]
         if not categories:

@@ -2383,7 +2383,8 @@
             ],
             "section_spacing": 8,
             "grid_spacing": 5,
-            "row_spacing": 5
+            "row_spacing": 5,
+            "group_indent": 12
           },
           "player_selection": {
             "combo_minimum_width": 200,
@@ -2802,6 +2803,96 @@
             "y_axis_label_spacing": 5,
             "x_axis_label_spacing": 5,
             "bin_data_marker_radius": 3
+          },
+          "accuracy_vs_clock_chart": {
+            "height": 220,
+            "background_color": {
+              "$ref": "$_COLOR_WHEAT_CREAM"
+            },
+            "grid_color": {
+              "$ref": "$_COLOR_GRID_PUTTY"
+            },
+            "line_color": {
+              "$ref": "$_COLOR_DEEP_TEAL"
+            },
+            "opponent_line_color": [
+              200,
+              130,
+              130
+            ],
+            "line_style": "solid",
+            "opponent_line_style": "dashed",
+            "line_width": 2,
+            "font_family": {
+              "$ref": "$_FONT_FAMILY_PRIMARY"
+            },
+            "font_size": {
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
+            },
+            "text_color": {
+              "$ref": "$_COLOR_COCOA_BROWN"
+            },
+            "axis_color": {
+              "$ref": "$_COLOR_AXIS_UMBER"
+            },
+            "padding": [
+              40,
+              20,
+              20,
+              40
+            ],
+            "min_grid_spacing": 30,
+            "min_grid_lines": 3,
+            "min_font_size": 8,
+            "font_size_calculation_divisor": 20,
+            "y_axis_label_spacing": 5,
+            "x_axis_label_spacing": 5,
+            "bin_data_marker_radius": 3
+          },
+          "time_pressure_chart": {
+            "height": 260,
+            "background_color": {
+              "$ref": "$_COLOR_WHEAT_CREAM"
+            },
+            "grid_color": {
+              "$ref": "$_COLOR_GRID_PUTTY"
+            },
+            "axis_color": {
+              "$ref": "$_COLOR_AXIS_UMBER"
+            },
+            "text_color": {
+              "$ref": "$_COLOR_COCOA_BROWN"
+            },
+            "player_bar_color": {
+              "$ref": "$_COLOR_DEEP_TEAL"
+            },
+            "opponent_bar_color": [
+              200,
+              130,
+              130
+            ],
+            "font_family": {
+              "$ref": "$_FONT_FAMILY_PRIMARY"
+            },
+            "font_size": {
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
+            },
+            "padding": [
+              40,
+              28,
+              20,
+              40
+            ],
+            "min_font_size": 8,
+            "font_size_calculation_divisor": 20,
+            "y_axis_label_spacing": 5,
+            "x_axis_label_spacing": 5,
+            "bar_corner_radius": 3,
+            "group_gap_ratio": 0.28,
+            "bar_pair_gap_ratio": 0.12,
+            "legend_swatch": 10,
+            "legend_gap": 6,
+            "hover_dim_alpha": 90
           },
           "time_series": {
             "gap_compression_span_marker_color": [
