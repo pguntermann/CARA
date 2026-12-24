@@ -1,10 +1,10 @@
 # Release Notes
 
-# CARA v2.9.5 - It`s about time!
+# CARA v2.9.5 - It's about time!
 
 **Release Date:** 24.12.2026
 
-This release reads encoded clock times from game PGNs and uses them on the board, in **Player Stats**, and in **Game Summary**. Separate White and Black clock widgets show remaining time and elapsed move time when available or deducable. Player Stats includes new  **Clock Habits**, **Accuracy under time pressure**, and **Accuracy over the remaining clock** sections. Game Summary adds clock figures, a **Time economy** graph, and clock details on the summary graphs and critical moments. 
+This release reads encoded clock times from game PGNs and uses them on the board, in **Player Stats**, and in **Game Summary**. Separate White and Black clock widgets show remaining time and elapsed move time when available or deducible. Player Stats includes new  **Clock Habits**, **Accuracy under time pressure**, and **Accuracy over the remaining clock** sections. Game Summary adds clock figures, a **Time economy** graph, and clock details on the summary graphs and critical moments. 
 
 Both Chess.com and Lichess do encode clock time information, so this feature works very well with the **Import Games from Online** function.
 
