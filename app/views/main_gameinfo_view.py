@@ -187,7 +187,7 @@ class MainGameInfoView(QWidget):
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
     def set_centering_margin_extras(self, extra_left: int, extra_right: int) -> None:
-        """Add horizontal margin so content can align with the board column (extras >= 0)."""
+        """Add horizontal margin so content stays centered on the board (extras >= 0)."""
         l0, t0, r0, b0 = self._margin_base_ltrb
         el = max(0, int(extra_left))
         er = max(0, int(extra_right))
