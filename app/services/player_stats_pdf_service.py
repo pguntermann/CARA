@@ -12,6 +12,7 @@ from PyQt6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPi
 
 from app.services.opening_service import OpeningService
 from app.services.pdf_report_base import BasePDFReportService
+from app.utils.player_stats_chart_axis import accuracy_axis_fraction, time_pressure_y_axis
 from app.utils.player_stats_text_formatter import PlayerStatsTextFormatter
 from app.views.widgets.mini_chessboard_widget import MiniChessBoardWidget
 
@@ -541,8 +542,12 @@ class PlayerStatsPDFService(BasePDFReportService):
         opponent_rgb = chart_cfg["opponent_bar_color"]
         player_color = QColor(int(player_rgb[0]), int(player_rgb[1]), int(player_rgb[2]))
         opponent_color = QColor(int(opponent_rgb[0]), int(opponent_rgb[1]), int(opponent_rgb[2]))
-        y_max = float(chart_cfg["y_max"])
-        y_ticks = [float(value) for value in chart_cfg["y_ticks"]]
+        y_min, y_max, y_ticks = time_pressure_y_axis(
+            bands,
+            y_max=float(chart_cfg["y_max"]),
+            buffer=float(chart_cfg["y_axis_buffer"]),
+            tick_count=int(chart_cfg["y_tick_count"]),
+        )
         painter.setFont(self._font_caption)
         metrics = QFontMetrics(self._font_caption)
         line_h = float(metrics.height())
@@ -562,7 +567,7 @@ class PlayerStatsPDFService(BasePDFReportService):
         painter.drawRect(outer)
         painter.setPen(QPen(self._chart_grid, 0.7))
         for tick in y_ticks:
-            yy = plot.bottom() - (tick / y_max) * plot.height()
+            yy = plot.bottom() - accuracy_axis_fraction(tick, y_min, y_max) * plot.height()
             painter.drawLine(int(plot.left()), int(yy), int(plot.right()), int(yy))
             painter.setPen(self._muted)
             label = f"{tick:.0f}%"
@@ -585,13 +590,14 @@ class PlayerStatsPDFService(BasePDFReportService):
         bar_width = max(0.0, (usable - pair_gap) / 2.0)
         for index, band in enumerate(bands):
             group_left = plot.left() + index * group_width + group_gap / 2.0
-            self._paint_pressure_bar(painter, group_left, bar_width, band.accuracy, plot, y_max, player_color)
+            self._paint_pressure_bar(painter, group_left, bar_width, band.accuracy, plot, y_min, y_max, player_color)
             self._paint_pressure_bar(
                 painter,
                 group_left + bar_width + pair_gap,
                 bar_width,
                 band.opponent_accuracy,
                 plot,
+                y_min,
                 y_max,
                 opponent_color,
             )
@@ -643,12 +649,13 @@ class PlayerStatsPDFService(BasePDFReportService):
         width: float,
         accuracy: Optional[float],
         plot: QRectF,
+        y_min: float,
         y_max: float,
         color: QColor,
     ) -> None:
-        if accuracy is None or width <= 0 or y_max <= 0:
+        if accuracy is None or width <= 0 or y_max <= y_min:
             return
-        height = max(0.0, min(y_max, float(accuracy)) / y_max) * plot.height()
+        height = accuracy_axis_fraction(float(accuracy), y_min, y_max) * plot.height()
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(color)
         painter.drawRect(QRectF(x, plot.bottom() - height, width, height))

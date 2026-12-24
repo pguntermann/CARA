@@ -380,8 +380,9 @@
           },
           "time_pressure_chart": {
             "enabled": true,
-            "y_ticks": [0, 25, 50, 75, 100],
             "y_max": 100,
+            "y_axis_buffer": 5,
+            "y_tick_count": 5,
             "empty_text": "No data",
             "player_legend_label": "Player",
             "opponent_legend_label": "Opponents"

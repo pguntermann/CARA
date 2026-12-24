@@ -60,6 +60,20 @@ class TestTimePressureChartHover(unittest.TestCase):
         anchor_global = self.chart.mapToGlobal(anchor.center())
         self.assertLess(abs(popup.geometry().center().x() - anchor_global.x()), popup.width())
 
+    def test_axis_starts_below_the_worst_visible_accuracy(self) -> None:
+        y_min, y_max, ticks = self.chart._y_axis()
+        worst = min(
+            value
+            for band in self.chart._bands
+            for value in (band.accuracy, band.opponent_accuracy)
+            if value is not None
+        )
+        buffer = float(self._config["ui"]["panels"]["detail"]["player_stats"]["time_pressure_chart"]["y_axis_buffer"])
+        self.assertLessEqual(y_min, worst - buffer)
+        self.assertEqual(y_max, 100.0)
+        self.assertEqual(ticks[-1], 100.0)
+        self.assertGreater(y_min, 0.0)
+
     def test_leaving_the_chart_hides_the_popup(self) -> None:
         QTest.mouseMove(self.chart, self._group_center(0))
         QTest.qWait(self.chart._ensure_hover_popup().hover_delay_ms + 50)

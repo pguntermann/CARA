@@ -45,6 +45,7 @@ from app.utils.themed_icon import themed_icon_from_svg, SVG_REGEX, SVG_ZOOM_IN, 
 from app.views.dialogs.regex_editor_dialog import edit_regex
 from app.views.style.line_edit import generate_line_edit_stylesheet
 from app.views.widgets.regex_syntax import RegexPatternLine, regex_token_colors
+from app.utils.player_stats_chart_axis import accuracy_axis_fraction, time_pressure_y_axis
 from app.views.detail_summary_view import PieChartWidget
 from typing import Callable, Dict, Any, Optional, List, Sequence, Tuple, TYPE_CHECKING
 from app.models.database_model import DatabaseModel
@@ -436,8 +437,9 @@ class TimePressureChartWidget(QWidget):
         self._legend_swatch = float(chart_config["legend_swatch"])
         self._legend_gap = float(chart_config["legend_gap"])
         self._hover_dim_alpha = int(chart_config["hover_dim_alpha"])
-        self._y_ticks = [float(value) for value in chart_config["y_ticks"]]
         self._y_max = float(chart_config["y_max"])
+        self._y_axis_buffer = float(chart_config["y_axis_buffer"])
+        self._y_tick_count = int(chart_config["y_tick_count"])
         self._empty_text = str(chart_config["empty_text"])
         self._player_legend_label = str(chart_config["player_legend_label"])
         self._opponent_legend_label = str(chart_config["opponent_legend_label"])
@@ -457,6 +459,17 @@ class TimePressureChartWidget(QWidget):
         self._hover_index = None
         self.hide_hover_popup()
         self.update()
+
+    def _y_axis(self) -> Tuple[float, float, List[float]]:
+        return time_pressure_y_axis(
+            self._bands,
+            y_max=self._y_max,
+            buffer=self._y_axis_buffer,
+            tick_count=self._y_tick_count,
+        )
+
+    def _bar_height(self, accuracy: float, plot_height: float, y_min: float, y_max: float) -> float:
+        return accuracy_axis_fraction(accuracy, y_min, y_max) * plot_height
 
     def _legend_band_height(self, metrics: QFontMetrics) -> float:
         return (metrics.height() * 2) + (self._legend_gap * 3)
@@ -538,12 +551,13 @@ class TimePressureChartWidget(QWidget):
             return QRect()
         left, top, _right, bottom, _plot_width, plot_height, group_width, group_gap, usable, _pair_gap, _bar_width = layout
         band = self._bands[index]
+        y_min, y_max, _ticks = self._y_axis()
         group_left = left + index * group_width + group_gap / 2.0
         tops = []
         for accuracy in (band.accuracy, band.opponent_accuracy):
             if accuracy is None:
                 continue
-            height = max(0.0, min(self._y_max, float(accuracy)) / self._y_max) * plot_height
+            height = self._bar_height(float(accuracy), plot_height, y_min, y_max)
             tops.append(bottom - height)
         anchor_top = min(tops) if tops else top
         return QRect(
@@ -626,9 +640,10 @@ class TimePressureChartWidget(QWidget):
         painter.setFont(font)
         metrics = QFontMetrics(font)
 
+        y_min, y_max, y_ticks = self._y_axis()
         painter.setPen(QPen(self.grid_color, 1))
-        for tick in self._y_ticks:
-            y = bottom - (tick / self._y_max) * plot_height
+        for tick in y_ticks:
+            y = bottom - accuracy_axis_fraction(tick, y_min, y_max) * plot_height
             painter.drawLine(int(left), int(y), int(right), int(y))
             label = f"{tick:.0f}%"
             painter.setPen(self.text_color)
@@ -655,9 +670,17 @@ class TimePressureChartWidget(QWidget):
                 player_color.setAlpha(self._hover_dim_alpha)
                 opponent_color.setAlpha(self._hover_dim_alpha)
                 label_color.setAlpha(self._hover_dim_alpha)
-            self._draw_bar(painter, player_x, bar_width, band.accuracy, bottom, plot_height, player_color)
+            self._draw_bar(painter, player_x, bar_width, band.accuracy, bottom, plot_height, player_color, y_min, y_max)
             self._draw_bar(
-                painter, opponent_x, bar_width, band.opponent_accuracy, bottom, plot_height, opponent_color
+                painter,
+                opponent_x,
+                bar_width,
+                band.opponent_accuracy,
+                bottom,
+                plot_height,
+                opponent_color,
+                y_min,
+                y_max,
             )
             painter.setPen(label_color)
             label = str(band.label)
@@ -689,10 +712,12 @@ class TimePressureChartWidget(QWidget):
         bottom: float,
         plot_height: float,
         color: QColor,
+        y_min: float,
+        y_max: float,
     ) -> None:
         if accuracy is None or width <= 0:
             return
-        height = max(0.0, min(self._y_max, float(accuracy)) / self._y_max) * plot_height
+        height = self._bar_height(float(accuracy), plot_height, y_min, y_max)
         rect = QRectF(x, bottom - height, width, height)
         painter.setPen(QPen(color, 1))
         painter.setBrush(QBrush(color))
