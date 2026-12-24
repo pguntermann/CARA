@@ -817,7 +817,7 @@ class GameReportPDFService(BasePDFReportService):
         y = self._draw_accuracy_chart(painter, writer, content, y, summary)
         y = self._draw_classification_table(painter, writer, content, y, summary, white_name, black_name)
         y = self._draw_phase_table(painter, writer, content, y, summary, white_name, black_name)
-        y = self._draw_time_economy_chart(painter, writer, content, y, time_series)
+        y = self._draw_time_economy_chart(painter, writer, content, y, time_series, summary)
         y = self._draw_highlights_block(painter, writer, content, y, summary, moves)
         y = self._draw_critical_block(painter, writer, content, y, summary, white_name, black_name)
         return y
@@ -1281,6 +1281,7 @@ class GameReportPDFService(BasePDFReportService):
         content: QRectF,
         y: float,
         series: Optional[RemainingTimeSeries],
+        summary: GameSummary,
     ) -> float:
         """Draw White and Black remaining-clock lines when remaining time is available."""
         if series is None:
@@ -1355,6 +1356,15 @@ class GameReportPDFService(BasePDFReportService):
 
         draw_series(black_data, self._accuracy_black_line)
         draw_series(white_data, self._accuracy_white_line)
+
+        painter.setPen(QPen(self._accuracy_phase, 1.0, Qt.PenStyle.DashLine))
+        last_move = ply_to_fullmove(max_ply)
+        for move_end in (summary.opening_end, summary.middlegame_end):
+            if not move_end or move_end <= 0 or int(move_end) >= last_move:
+                continue
+            xx = x_for(min(max_ply, int(move_end) * 2))
+            if left - 1 <= xx <= right + 1:
+                painter.drawLine(int(xx), int(top), int(xx), int(bottom))
 
         painter.setPen(self._accuracy_axis)
         for value in ticks:

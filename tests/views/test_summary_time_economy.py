@@ -138,6 +138,7 @@ class TestSummaryTimeEconomy(unittest.TestCase):
         chart = TimeEconomyChartWidget(self._config)
         chart.resize(420, 170)
         chart.set_series(series)
+        chart.set_phase_boundaries(1, 2)
         chart.set_current_ply(1)
         chart.show()
         pixmap = chart.grab()
@@ -147,6 +148,8 @@ class TestSummaryTimeEconomy(unittest.TestCase):
         self.assertEqual(y_max, 300.0)
         self.assertEqual(ticks[-1], 300.0)
         self.assertGreater(y_min, 0.0)
+        self.assertEqual(chart.opening_end, 1)
+        self.assertEqual(chart.middlegame_end, 2)
         chart.close()
 
     def test_hover_reports_the_nearest_move_ply(self) -> None:

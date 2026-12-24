@@ -771,11 +771,16 @@ class TimeEconomyChartWidget(QWidget):
         self.current_move_line_color = QColor(*chart["current_move_line_color"])
         self.current_move_line_width = int(chart["current_move_line_width"])
         self._hover_circle_radius = int(chart["hover_circle_radius"])
+        self.phase_transition_line_color = QColor(*chart["phase_transition_line_color"])
+        self.phase_transition_line_width = int(chart["phase_transition_line_width"])
+        self.phase_transition_line_style = self._pen_style(str(chart["phase_transition_line_style"]))
         self.white_data: List[Tuple[int, float]] = []
         self.black_data: List[Tuple[int, float]] = []
         self._available_plys: List[int] = []
         self.max_ply = 0
         self.current_ply = 0
+        self.opening_end = 0
+        self.middlegame_end = 0
         self._navigate_to_ply_callback: Optional[Callable[[int], None]] = None
         self._hover_callback: Optional[Callable[[Optional[int], QRect], None]] = None
         self._hover_ply: Optional[int] = None
@@ -793,6 +798,23 @@ class TimeEconomyChartWidget(QWidget):
     ) -> None:
         """Set callback invoked with the hovered ply and a global anchor rect."""
         self._hover_callback = callback
+
+    @staticmethod
+    def _pen_style(style: str) -> Qt.PenStyle:
+        name = style.strip().lower()
+        if name == "dotted":
+            return Qt.PenStyle.DotLine
+        if name == "dash_dot":
+            return Qt.PenStyle.DashDotLine
+        if name == "solid":
+            return Qt.PenStyle.SolidLine
+        return Qt.PenStyle.DashLine
+
+    def set_phase_boundaries(self, opening_end: int, middlegame_end: int) -> None:
+        if self.opening_end != opening_end or self.middlegame_end != middlegame_end:
+            self.opening_end = int(opening_end)
+            self.middlegame_end = int(middlegame_end)
+            self.update()
 
     def set_series(self, series: RemainingTimeSeries) -> None:
         self.white_data = list(series.white)
@@ -989,6 +1011,24 @@ class TimeEconomyChartWidget(QWidget):
         black_points = draw_series(self.black_data, self.black_line_color)
         white_points = draw_series(self.white_data, self.white_line_color)
 
+        last_move = max(
+            (ply_to_fullmove(ply) for ply in self._available_plys if ply > 0),
+            default=0,
+        )
+        for move_end in (self.opening_end, self.middlegame_end):
+            if not move_end or move_end <= 0 or (last_move > 0 and move_end >= last_move):
+                continue
+            x = self._x_to_pixel(min(self.max_ply, int(move_end) * 2), left, graph_width)
+            if left - 1 <= x <= right + 1:
+                painter.setPen(
+                    QPen(
+                        self.phase_transition_line_color,
+                        self.phase_transition_line_width,
+                        self.phase_transition_line_style,
+                    )
+                )
+                painter.drawLine(int(x), int(top), int(x), int(bottom))
+
         if self.current_ply >= 0 and self.max_ply >= 0:
             x = self._x_to_pixel(self.current_ply, left, graph_width)
             if left - 1 <= x <= right + 1:
@@ -1157,6 +1197,7 @@ class AccuracyCurveWidget(QWidget):
         self.opening_end: int = 0
         self.middlegame_end: int = 0
         self._navigate_to_ply_callback: Optional[Callable[[int], None]] = None
+        self._hover_callback: Optional[Callable[[Optional[int], QRect], None]] = None
         self._hover_ply: Optional[int] = None
 
         self.setFixedHeight(self._height)
@@ -1166,6 +1207,13 @@ class AccuracyCurveWidget(QWidget):
 
     def set_navigation_callback(self, callback: Optional[Callable[[int], None]]) -> None:
         self._navigate_to_ply_callback = callback
+
+    def set_hover_callback(
+        self,
+        callback: Optional[Callable[[Optional[int], QRect], None]],
+    ) -> None:
+        """Set callback invoked with the hovered ply and a global anchor rect."""
+        self._hover_callback = callback
 
     def set_data(
         self,
@@ -1347,18 +1395,11 @@ class AccuracyCurveWidget(QWidget):
                 return y0 + t * (y1 - y0)
         return float(points[-1].y())
 
-    def _hover_tooltip_text(self, ply: int) -> str:
-        move = ply_to_fullmove(ply)
-        white_acc = self._accuracy_at_move(self.white_data, move)
-        black_acc = self._accuracy_at_move(self.black_data, move)
-        white_line = f"White: {white_acc:.1f}%" if white_acc is not None else "White: n/a"
-        black_line = f"Black: {black_acc:.1f}%" if black_acc is not None else "Black: n/a"
-        return f"Move {move}\n{white_line}\n{black_line}"
-
     def _clear_hover(self) -> None:
         had = self._hover_ply is not None
         self._hover_ply = None
-        QToolTip.hideText()
+        if self._hover_callback is not None:
+            self._hover_callback(None, QRect())
         if had:
             self.update()
 
@@ -1402,13 +1443,12 @@ class AccuracyCurveWidget(QWidget):
             return
         ply_changed = ply != self._hover_ply
         self._hover_ply = ply
-        QToolTip.showText(
-            event.globalPosition().toPoint(),
-            self._hover_tooltip_text(ply),
-            self,
-            QRect(),
-            4000,
-        )
+        if self._hover_callback is not None:
+            if ply <= 0:
+                self._hover_callback(None, QRect())
+            else:
+                point = event.globalPosition().toPoint()
+                self._hover_callback(ply, QRect(point.x(), point.y(), 1, 1))
         if ply_changed:
             self.update()
 
@@ -2612,6 +2652,7 @@ class DetailSummaryView(QWidget):
             self.evaluation_graph.set_navigation_callback(self._navigate_to_ply_from_graph)
         if hasattr(self, 'accuracy_curve') and self.accuracy_curve:
             self.accuracy_curve.set_navigation_callback(self._navigate_to_ply_from_graph)
+            self.accuracy_curve.set_hover_callback(self._on_accuracy_curve_hover)
         if hasattr(self, 'time_economy_chart') and self.time_economy_chart:
             self.time_economy_chart.set_navigation_callback(self._navigate_to_ply_from_graph)
             self.time_economy_chart.set_hover_callback(self._on_time_economy_hover)
@@ -2869,6 +2910,13 @@ class DetailSummaryView(QWidget):
     def _on_evaluation_graph_hover(self, ply: Optional[int], global_rect: QRect) -> None:
         self._on_summary_chart_hover(ply, global_rect, self.evaluation_graph)
 
+    def _on_accuracy_curve_hover(self, ply: Optional[int], global_rect: QRect) -> None:
+        owner = self.accuracy_curve
+        if owner is None:
+            self._clear_evaluation_graph_hover()
+            return
+        self._on_summary_chart_hover(ply, global_rect, owner)
+
     def _on_time_economy_hover(self, ply: Optional[int], global_rect: QRect) -> None:
         owner = self.time_economy_chart
         if owner is None:
@@ -2913,6 +2961,8 @@ class DetailSummaryView(QWidget):
             return
         if owner is self.time_economy_chart:
             tip = self._time_economy_tip(ply)
+        elif owner is self.accuracy_curve:
+            tip = self._accuracy_curve_tip(ply)
         else:
             tip = self._evaluation_graph_tip(ply)
         if tip is None:
@@ -2945,6 +2995,31 @@ class DetailSummaryView(QWidget):
         if not rows:
             return tip
         return replace(tip, details=tip.details + rows)
+
+    def _accuracy_curve_tip(self, ply: int) -> Optional[MoveLinkTip]:
+        tip = self._evaluation_graph_tip(ply)
+        if tip is None or self.current_summary is None:
+            return tip
+        labels = self.config["ui"]["panels"]["detail"]["summary"]["accuracy_curve"]
+        move = ply_to_fullmove(ply)
+        white_acc = AccuracyCurveWidget._accuracy_at_move(
+            list(self.current_summary.white_accuracy_curve or []), move
+        )
+        black_acc = AccuracyCurveWidget._accuracy_at_move(
+            list(self.current_summary.black_accuracy_curve or []), move
+        )
+        rows = (
+            (str(labels["white_accuracy_label"]), self._format_curve_accuracy(white_acc, labels)),
+            (str(labels["black_accuracy_label"]), self._format_curve_accuracy(black_acc, labels)),
+        )
+        return replace(tip, details=tip.details + rows)
+
+    @staticmethod
+    def _format_curve_accuracy(accuracy: Optional[float], labels: Dict[str, Any]) -> str:
+        if accuracy is None:
+            return str(labels["accuracy_missing"])
+        decimals = int(labels["accuracy_decimals"])
+        return f"{float(accuracy):.{decimals}f}%"
 
     def _time_economy_tip(self, ply: int) -> Optional[MoveLinkTip]:
         tip = self._evaluation_graph_tip(ply)
@@ -3201,6 +3276,7 @@ class DetailSummaryView(QWidget):
                 self.current_summary.middlegame_end,
             )
             accuracy_curve.set_navigation_callback(self._navigate_to_ply_from_graph)
+            accuracy_curve.set_hover_callback(self._on_accuracy_curve_hover)
             if self._game_model:
                 try:
                     accuracy_curve.set_current_ply(self._game_model.get_active_move_ply())
@@ -3300,6 +3376,11 @@ class DetailSummaryView(QWidget):
             self._add_section_header(title, header_font, header_text_color)
             time_chart = TimeEconomyChartWidget(self.config)
             time_chart.set_series(time_series)
+            if self.current_summary is not None:
+                time_chart.set_phase_boundaries(
+                    self.current_summary.opening_end,
+                    self.current_summary.middlegame_end,
+                )
             time_chart.set_navigation_callback(self._navigate_to_ply_from_graph)
             time_chart.set_hover_callback(self._on_time_economy_hover)
             if self._game_model:

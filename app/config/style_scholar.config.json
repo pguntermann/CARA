@@ -1911,7 +1911,12 @@
               0
             ],
             "current_move_line_width": 2,
-            "hover_circle_radius": 6
+            "hover_circle_radius": 6,
+            "phase_transition_line_color": {
+              "$ref": "$_COLOR_BRONZE_RUST"
+            },
+            "phase_transition_line_width": 2,
+            "phase_transition_line_style": "dashed"
           },
           "phase_accuracy_bar_chart": {
             "enabled": true,

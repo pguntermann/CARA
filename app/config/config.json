@@ -105,6 +105,12 @@
             "opening_moves": 15,
             "endgame_moves": 10
           },
+          "accuracy_curve": {
+            "white_accuracy_label": "White accuracy",
+            "black_accuracy_label": "Black accuracy",
+            "accuracy_missing": "n/a",
+            "accuracy_decimals": 1
+          },
           "highlights": {
             "max_per_phase": 7,
             "view_mode": {
