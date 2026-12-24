@@ -826,6 +826,8 @@ class ChessBoardWidget(QWidget):
         for side, bucket in (("left", "left"), ("right", "right")):
             thickness = 0
             for widget_id in grouped.get(side, []):
+                if widget_id == "game_tags_widget" and self._game_tags_are_empty():
+                    continue
                 thickness = max(
                     thickness,
                     self._widget_gap(widget_id, side) + self._widget_cross_size(widget_id, side),
@@ -845,6 +847,8 @@ class ChessBoardWidget(QWidget):
         for side, widget_ids in grouped.items():
             thickness = 0
             for widget_id in widget_ids:
+                if widget_id == "game_tags_widget" and self._game_tags_are_empty():
+                    continue
                 thickness = max(
                     thickness,
                     self._widget_gap(widget_id, side) + self._widget_cross_size(widget_id, side),
@@ -884,7 +888,7 @@ class ChessBoardWidget(QWidget):
             start_items = []
             center_items = []
             end_items = []
-            defer_empty_tags = self._game_tags_are_empty() and "game_tags_widget" in widget_ids and len(widget_ids) > 1
+            defer_empty_tags = self._game_tags_are_empty() and "game_tags_widget" in widget_ids
             for widget_id in widget_ids:
                 if defer_empty_tags and widget_id == "game_tags_widget":
                     continue
@@ -1019,15 +1023,8 @@ class ChessBoardWidget(QWidget):
         group_bottom: int,
         band: int,
     ) -> None:
-        """Place an empty tags widget without shifting the other widgets on its side."""
+        """Place an empty tags hit target without reserving board space."""
         tags = self.game_tags_widget
-        size = int(tags.minimum_content_extent())
-        if align == "end":
-            desired = max(0, length - size)
-        elif align == "center":
-            desired = max(0, (length - size) // 2)
-        else:
-            desired = 0
         occupied = []
         vertical = side in ("left", "right")
         for widget_id, slot in self._chrome_slots.items():
@@ -1038,18 +1035,80 @@ class ChessBoardWidget(QWidget):
                 occupied.append((rect.top() - origin, rect.bottom() - origin))
             else:
                 occupied.append((rect.left() - origin, rect.right() - origin))
-        offset = self._free_along_offset(desired, size, length, gap, occupied)
-        self._place_chrome_widget(
-            "game_tags_widget",
-            side,
-            origin + offset,
-            size,
-            group_left,
-            group_top,
-            group_right,
-            group_bottom,
-            band,
+        preferred = min(
+            max(1, int(length)),
+            max(int(tags.minimum_content_extent()), int(tags.context_menu_padding())),
         )
+        minimum = min(preferred, max(1, int(tags.minimum_content_extent())))
+        size = preferred
+        offset = 0
+        while size >= minimum:
+            if align == "end":
+                desired = max(0, length - size)
+            elif align == "center":
+                desired = max(0, (length - size) // 2)
+            else:
+                desired = 0
+            candidate = self._free_along_offset(desired, size, length, gap, occupied)
+            fits = candidate >= 0 and candidate + size <= length
+            if fits:
+                for start, end in occupied:
+                    if candidate < end + gap and candidate + size + gap > start:
+                        fits = False
+                        break
+            if fits:
+                offset = candidate
+                break
+            size -= 1
+        else:
+            size = minimum
+            if align == "end":
+                desired = max(0, length - size)
+            elif align == "center":
+                desired = max(0, (length - size) // 2)
+            else:
+                desired = 0
+            offset = self._free_along_offset(desired, size, length, gap, occupied)
+        along = origin + offset
+        band = int(self._chrome_side_reserves()[side])
+        if band > 0:
+            board_gap = self._widget_gap("game_tags_widget", side)
+            cross = max(1, band - board_gap)
+        elif side == "left":
+            board_gap = 0
+            cross = max(1, group_left)
+        elif side == "right":
+            board_gap = 0
+            cross = max(1, self.width() - group_right)
+        elif side == "top":
+            board_gap = 0
+            cross = max(1, group_top)
+        else:
+            board_gap = 0
+            cross = max(1, self.height() - group_bottom)
+
+        if side == "left":
+            x = group_left - board_gap - cross
+            y = along
+            w, h = cross, size
+        elif side == "right":
+            x = group_right + board_gap
+            y = along
+            w, h = cross, size
+        elif side == "top":
+            x = along
+            y = group_top - board_gap - cross
+            w, h = size, cross
+        else:
+            x = along
+            y = group_bottom + board_gap
+            w, h = size, cross
+
+        tags.setMinimumSize(0, 0)
+        tags.setMaximumSize(16777215, 16777215)
+        tags.setGeometry(int(x), int(y), int(max(1, w)), int(max(1, h)))
+        tags.raise_()
+        self._chrome_slots["game_tags_widget"] = (side, QRect(tags.geometry()))
 
     def _free_along_offset(
         self,
@@ -1096,7 +1155,7 @@ class ChessBoardWidget(QWidget):
     def _fit_game_tags_cross_size(self) -> None:
         """Grow the top/bottom tags band if the placed width wraps onto extra rows."""
         tags = getattr(self, "game_tags_widget", None)
-        if tags is None or not tags.isVisible():
+        if tags is None or not tags.isVisible() or self._game_tags_are_empty():
             self._game_tags_cross_override = None
             return
         side = str(normalize_layout(self._widget_layout)["game_tags_widget"]["side"])
