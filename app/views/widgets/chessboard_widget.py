@@ -45,6 +45,7 @@ from app.services.board_widget_layout import (
     layout_fingerprint,
     normalize_layout,
     pack_aligned_side,
+    place_widget,
     visible_widgets,
     widgets_on_side,
 )
@@ -485,6 +486,7 @@ class ChessBoardWidget(QWidget):
         self._chrome_drop_align: Optional[str] = None
         self._chrome_drop_index: Optional[int] = None
         self._chrome_drop_overlay: Optional[QWidget] = None
+        self._chrome_preview_measuring = False
         self._widget_layout_locked = False
         # Load piece SVGs
         self._load_pieces()
@@ -681,9 +683,6 @@ class ChessBoardWidget(QWidget):
             outline = {}
         self._chrome_gap = max(0, int(layout_cfg.get("gap", 6)))
         self._chrome_min_stretch_size = max(1, int(layout_cfg.get("min_stretch_size", 40)))
-        self._drop_min_band_thickness = max(1, int(outline.get("min_band_thickness", 18)))
-        self._drop_min_rail_thickness = max(1, int(outline.get("min_rail_thickness", 26)))
-        self._drop_marker_size = max(1, int(outline.get("marker_size", 6)))
         self._drop_outline_color = self._cfg_rgb(outline.get("color"), (92, 176, 255))
         self._drop_outline_border_alpha = self._cfg_alpha(outline.get("border_alpha"), 210)
         self._drop_outline_fill_alpha = self._cfg_alpha(outline.get("fill_alpha"), 28)
@@ -1468,175 +1467,36 @@ class ChessBoardWidget(QWidget):
             return
         tags._on_context_menu_requested(tags.mapFromGlobal(global_pos))
 
-    def _chrome_align_band_rect(self, side: str, align: str, band: QRect) -> QRect:
-        if side in ("left", "right"):
-            span = max(1, band.height())
-            first = band.top() + span // 3
-            second = band.top() + (2 * span) // 3
-            if align == "end":
-                return QRect(band.left(), second, band.width(), band.bottom() - second + 1)
-            if align == "center":
-                return QRect(band.left(), first, band.width(), max(1, second - first))
-            return QRect(band.left(), band.top(), band.width(), max(1, first - band.top()))
-        span = max(1, band.width())
-        first = band.left() + span // 3
-        second = band.left() + (2 * span) // 3
-        if align == "end":
-            return QRect(second, band.top(), band.right() - second + 1, band.height())
-        if align == "center":
-            return QRect(first, band.top(), max(1, second - first), band.height())
-        return QRect(band.left(), band.top(), max(1, first - band.left()), band.height())
-
-    def _chrome_drop_band_rect(self, side: str) -> QRect:
-        group_left, group_top, group_right, group_bottom = self._board_group_edges()
-        thickness = max(int(self._chrome_side_reserves().get(side, 0)), self._drop_min_band_thickness)
-        if side == "left":
-            return QRect(group_left - thickness, group_top, thickness, group_bottom - group_top)
-        if side == "right":
-            return QRect(group_right, group_top, thickness, group_bottom - group_top)
-        if side == "top":
-            return QRect(group_left, group_top - thickness, group_right - group_left, thickness)
-        return QRect(group_left, group_bottom, group_right - group_left, thickness)
-
-    def _chrome_drop_along_center(self, side: str, align: str, index: int) -> int:
-        """Along-axis center used to place the drop outline."""
-        band = self._chrome_drop_band_rect(side)
-        remaining = [
-            widget_id
-            for widget_id in widgets_on_side(self._widget_layout, side, align)
-            if widget_id != self._chrome_drag_widget_id
-        ]
-        vertical = side in ("left", "right")
-        marker = self._drop_marker_size
-        if not remaining:
-            zone = self._chrome_align_band_rect(side, align, band)
-            return zone.center().y() if vertical else zone.center().x()
-
-        def _slot_edge(widget_id: str, *, after: bool) -> int:
-            slot = self._chrome_slots.get(widget_id)
-            if slot is None:
-                return band.center().y() if vertical else band.center().x()
-            rect = slot[1]
-            if vertical:
-                return rect.bottom() + 3 if after else rect.top() - 3
-            return rect.right() + 3 if after else rect.left() - 3
-
-        if index <= 0:
-            along = _slot_edge(remaining[0], after=False)
-        elif index >= len(remaining):
-            along = _slot_edge(remaining[-1], after=True)
-        else:
-            before = _slot_edge(remaining[index - 1], after=True)
-            after = _slot_edge(remaining[index], after=False)
-            along = (before + after) // 2
-
-        if vertical:
-            top = max(band.top(), min(along - marker // 2, band.bottom() - marker))
-            return top + marker // 2
-        left = max(band.left(), min(along - marker // 2, band.right() - marker))
-        return left + marker // 2
-
-    def _chrome_drop_rail_rect(self, side: str) -> QRect:
-        """Widen a thin side so the drop outline stays visible."""
-        band = self._chrome_drop_band_rect(side)
-        min_thickness = self._drop_min_rail_thickness
-        if side in ("left", "right"):
-            width = max(band.width(), min_thickness)
-            if side == "left":
-                right = band.right()
-                left = max(1, right - width + 1)
-                if right - left + 1 < width:
-                    right = min(self.width() - 2, left + width - 1)
-                return QRect(left, band.top(), max(1, right - left + 1), band.height())
-            left = band.left()
-            right = min(self.width() - 2, left + width - 1)
-            if right - left + 1 < width:
-                left = max(1, right - width + 1)
-            return QRect(left, band.top(), max(1, right - left + 1), band.height())
-        height = max(band.height(), min_thickness)
-        if side == "top":
-            bottom = band.bottom()
-            top = max(1, bottom - height + 1)
-            if bottom - top + 1 < height:
-                bottom = min(self.height() - 2, top + height - 1)
-            return QRect(band.left(), top, band.width(), max(1, bottom - top + 1))
-        top = band.top()
-        bottom = min(self.height() - 2, top + height - 1)
-        if bottom - top + 1 < height:
-            top = max(1, bottom - height + 1)
-        return QRect(band.left(), top, band.width(), max(1, bottom - top + 1))
-
     def _chrome_drop_preview_rect(self) -> Optional[QRect]:
-        """Approximate landing footprint for the widget being dragged."""
+        """Landing footprint the dragged widget will occupy after the drop."""
+        if self._chrome_preview_measuring:
+            return None
         widget_id = self._chrome_drag_widget_id
         side = self._chrome_drop_side
         align = self._chrome_drop_align
         index = self._chrome_drop_index
         if not widget_id or side is None or align is None or index is None:
             return None
-        band = self._chrome_drop_rail_rect(side)
-        zone = self._chrome_align_band_rect(side, align, band)
-        along_center = self._chrome_drop_along_center(side, align, index)
-        vertical = side in ("left", "right")
-        width, height = self._chrome_drop_preview_size(widget_id, side, zone)
-        if width <= 0 or height <= 0:
-            return None
-        if vertical:
-            width = min(width, max(8, band.width() - 6))
-            height = min(height, max(12, band.height() - 8))
-            x = band.center().x() - width // 2
-            y = along_center - height // 2
-            y = max(band.top() + 3, min(y, band.bottom() - height - 1))
-        else:
-            width = min(width, max(12, band.width() - 8))
-            height = min(height, max(12, self.height() - 8))
-            _group_left, group_top, _group_right, group_bottom = self._board_group_edges()
-            if side == "top":
-                y = 2
-            else:
-                y = min(group_bottom, self.height() - height - 2)
-            x = along_center - width // 2
-            x = max(band.left() + 3, min(x, band.right() - width - 1))
-        x = max(2, min(int(x), self.width() - int(width) - 2))
-        y = max(2, min(int(y), self.height() - int(height) - 2))
-        return QRect(int(x), int(y), int(width), int(height))
 
-    def _chrome_drop_preview_size(self, widget_id: str, side: str, zone: QRect) -> Tuple[int, int]:
-        """Return the footprint the dragged widget will use on ``side``."""
-        vertical = side in ("left", "right")
-        if widget_id == "turn_indicator":
-            size = int(self.indicator_size)
-            return size, size
-        if widget_id == "evaluation_bar" and self.evaluation_bar:
-            thickness = int(self.evaluation_bar.bar_width)
-            length = max(int(self.evaluation_bar.width()), int(self.evaluation_bar.height()))
-            min_length = self._chrome_min_stretch_size
-            if vertical:
-                return thickness, max(min_length, min(length, zone.height() - 8))
-            return max(min_length, min(length, zone.width() - 8)), thickness
-        if widget_id == "material_widget" and self.material_widget:
-            material = self.material_widget
-            if vertical:
-                return int(material._vertical_width), int(material._vertical_height)
-            group_left, _group_top, group_right, _group_bottom = self._board_group_edges()
-            saved_along = material._available_along
-            saved_columns = material._horizontal_columns
-            material._available_along = max(1, group_right - group_left)
-            try:
-                return material._horizontal_size()
-            finally:
-                material._available_along = saved_along
-                material._horizontal_columns = saved_columns
-        if widget_id == "game_tags_widget" and getattr(self, "game_tags_widget", None):
-            tags = self.game_tags_widget
-            if vertical:
-                return int(tags.widget_width), int(tags.preferred_along_size(side, max(1, zone.height())))
-            width = int(tags.preferred_along_size(side, max(1, zone.width())))
-            return width, int(tags.preferred_cross_size(side, max(1, width)))
-        if widget_id == "castling_rights_widget" and getattr(self, "castling_rights_widget", None):
-            widget = self.castling_rights_widget
-            return max(8, int(widget.width())), max(8, int(widget.height()))
-        return 0, 0
+        saved_layout = self._widget_layout
+        saved_material_limit = self._material_along_limit
+        saved_tags_override = self._game_tags_cross_override
+        self._chrome_preview_measuring = True
+        try:
+            self._widget_layout = place_widget(saved_layout, widget_id, side, int(index), align)
+            self._invalidate_cache()
+            self._apply_chrome_layout()
+            slot = self._chrome_slots.get(widget_id)
+            if slot is None:
+                return None
+            return QRect(slot[1])
+        finally:
+            self._widget_layout = saved_layout
+            self._material_along_limit = saved_material_limit
+            self._game_tags_cross_override = saved_tags_override
+            self._invalidate_cache()
+            self._apply_chrome_layout()
+            self._chrome_preview_measuring = False
 
     def _paint_chrome_drop_indicator(self, painter: QPainter) -> None:
         if not self._chrome_dragging or not self._chrome_drag_widget_id:

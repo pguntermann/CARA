@@ -337,3 +337,36 @@ class TestGameTagsWidgetSize(unittest.TestCase):
         self.assertTrue(board._game_tags_context_hit(below))
         board_center = board.rect().center()
         self.assertFalse(board._game_tags_context_hit(board_center))
+
+    def test_drop_outline_matches_the_top_left_landing_slot(self) -> None:
+        from PyQt6.QtCore import QPoint
+        from app.services.board_widget_layout import place_widget
+
+        board = ChessBoardWidget(self.config, BoardModel(), EvaluationModel())
+        board.resize(900, 700)
+        board.show()
+        board.set_evaluation_bar_visible(True)
+        board.set_material_widget_visible(True)
+        board.set_game_tags_widget_visible(True)
+        board.set_castling_rights_widget_visible(True)
+        board._reflow_chrome()
+        self.app.processEvents()
+
+        group_left, group_top, _group_right, _group_bottom = board._board_group_edges()
+        board._chrome_drag_widget_id = "turn_indicator"
+        board._chrome_dragging = True
+        side, align, index = board._chrome_drop_target(QPoint(group_left + 8, max(2, group_top - 20)))
+        board._chrome_drop_side = side
+        board._chrome_drop_align = align
+        board._chrome_drop_index = index
+        preview = board._chrome_drop_preview_rect()
+        self.assertIsNotNone(preview)
+        self.assertEqual(side, "top")
+        self.assertEqual(align, "start")
+
+        board.set_widget_layout(place_widget(board._widget_layout, "turn_indicator", side, index, align))
+        self.app.processEvents()
+        landing = board._chrome_slots["turn_indicator"][1]
+        self.assertEqual(preview, landing)
+        new_group_left = board._board_group_edges()[0]
+        self.assertEqual(landing.left(), new_group_left)
