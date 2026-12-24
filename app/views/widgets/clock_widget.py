@@ -11,8 +11,8 @@ from PyQt6.QtWidgets import QWidget
 from app.services.clock_time_service import format_clock_time
 from app.utils.font_utils import resolve_font_family, scale_font_size
 
-# value text, caption, font, color
-_ClockReading = Tuple[str, str, QFont, QColor]
+# value text, caption, value font, value color, caption font
+_ClockReading = Tuple[str, str, QFont, QColor, QFont]
 
 
 def _rgb(raw: Any) -> QColor:
@@ -45,7 +45,6 @@ class ClockWidget(QWidget):
         self._active = False
         self._load_config()
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
-        self._apply_tooltip()
         self._resize_to_content()
 
     def _board_config(self) -> Dict[str, Any]:
@@ -55,10 +54,8 @@ class ClockWidget(QWidget):
         style = self._board_config().get("clock_widget", {})
         timing = self.config.get("clock_time", {})
         self._format_config = timing
-        self._label = str(timing["white_label"] if self._is_white else timing["black_label"])
         self._remaining_label = str(timing["remaining_label"])
         self._elapsed_label = str(timing["elapsed_label"])
-        self._tooltip = str(timing["white_tooltip"] if self._is_white else timing["black_tooltip"])
         self.padding = [int(value) for value in style["padding"]]
         self.inner_padding = [int(value) for value in style["inner_padding"]]
         self.border_radius = int(style["border_radius"])
@@ -77,6 +74,11 @@ class ClockWidget(QWidget):
         self._label_font = _font(style["label_font_family"], style["label_font_size"], style["label_font_weight"])
         self._clock_font = _font(style["clock_font_family"], style["clock_font_size"], style["clock_font_weight"])
         self._emt_font = _font(style["emt_font_family"], style["emt_font_size"], style["emt_font_weight"])
+        self._emt_label_font = _font(
+            style["emt_label_font_family"],
+            style["emt_label_font_size"],
+            style["emt_label_font_weight"],
+        )
 
     def board_gap(self) -> int:
         """Board-adjacent gap, matching the other chrome widgets' padding convention."""
@@ -120,9 +122,6 @@ class ClockWidget(QWidget):
             return int(self.width())
         return int(self.height())
 
-    def _apply_tooltip(self) -> None:
-        self.setToolTip(self._tooltip)
-
     def _readings(self) -> List[_ClockReading]:
         """Visible values with captions for remaining time, elapsed time, or both."""
         readings: List[_ClockReading] = []
@@ -133,6 +132,7 @@ class ClockWidget(QWidget):
                     self._remaining_label,
                     self._clock_font,
                     self._text,
+                    self._label_font,
                 )
             )
         if self._show_emt:
@@ -143,6 +143,7 @@ class ClockWidget(QWidget):
                     self._elapsed_label,
                     self._emt_font if emt_is_secondary else self._clock_font,
                     self._emt_color if emt_is_secondary else self._text,
+                    self._emt_label_font if emt_is_secondary else self._label_font,
                 )
             )
         return readings
@@ -156,37 +157,40 @@ class ClockWidget(QWidget):
         return readings[1][0] if len(readings) > 1 else ""
 
     def _captions(self) -> List[str]:
-        return [caption for _value, caption, _font, _color in self._readings()]
+        return [caption for _value, caption, _font, _color, _caption_font in self._readings()]
 
     def _horizontal(self) -> bool:
         return self._attachment_side in ("top", "bottom")
 
-    def _reading_column_width(self, value: str, caption: str, font: QFont) -> int:
+    def _reading_column_width(self, value: str, caption: str, font: QFont, caption_font: QFont) -> int:
         value_metrics = QFontMetrics(font)
-        caption_metrics = QFontMetrics(self._label_font)
+        caption_metrics = QFontMetrics(caption_font)
         return max(value_metrics.horizontalAdvance(value), caption_metrics.horizontalAdvance(caption))
 
-    def _reading_block_height(self, font: QFont) -> int:
-        return QFontMetrics(font).height() + self.row_spacing + QFontMetrics(self._label_font).height()
+    def _reading_block_height(self, font: QFont, caption_font: QFont) -> int:
+        return QFontMetrics(font).height() + self.row_spacing + QFontMetrics(caption_font).height()
 
     def _content_size(self) -> tuple[int, int]:
-        label_metrics = QFontMetrics(self._label_font)
         readings = self._readings()
         pad_top, pad_right, pad_bottom, pad_left = self.inner_padding
         if self._horizontal():
-            width = pad_left + pad_right + label_metrics.horizontalAdvance(self._label)
-            block_height = label_metrics.height()
-            for value, caption, font, _color in readings:
-                width += self.column_spacing + self._reading_column_width(value, caption, font)
-                block_height = max(block_height, self._reading_block_height(font))
+            width = pad_left + pad_right
+            block_height = 0
+            for index, (value, caption, font, _color, caption_font) in enumerate(readings):
+                if index:
+                    width += self.column_spacing
+                width += self._reading_column_width(value, caption, font, caption_font)
+                block_height = max(block_height, self._reading_block_height(font, caption_font))
             height = pad_top + pad_bottom + block_height
             return max(self.minimum_width, width), max(self.minimum_height, height)
 
         # Match the material widget's side width so the right and left edges line up.
         width = int(self._board_config()["material_widget"]["width"])
-        height = pad_top + pad_bottom + label_metrics.height()
-        for value, caption, font, _color in readings:
-            height += self.row_spacing + self._reading_block_height(font)
+        height = pad_top + pad_bottom
+        for index, (_value, _caption, font, _color, caption_font) in enumerate(readings):
+            if index:
+                height += self.row_spacing
+            height += self._reading_block_height(font, caption_font)
         return width, max(self.minimum_height, height)
 
     def _resize_to_content(self) -> None:
@@ -223,10 +227,11 @@ class ClockWidget(QWidget):
         caption: str,
         font: QFont,
         color: QColor,
+        caption_font: QFont,
         alignment: Qt.AlignmentFlag,
     ) -> None:
         value_height = QFontMetrics(font).height()
-        caption_height = QFontMetrics(self._label_font).height()
+        caption_height = QFontMetrics(caption_font).height()
         painter.setFont(font)
         painter.setPen(color)
         painter.drawText(
@@ -234,7 +239,7 @@ class ClockWidget(QWidget):
             alignment | Qt.AlignmentFlag.AlignVCenter,
             value,
         )
-        painter.setFont(self._label_font)
+        painter.setFont(caption_font)
         painter.setPen(self._emt_color)
         painter.drawText(
             QRect(rect.left(), rect.top() + value_height + self.row_spacing, rect.width(), caption_height),
@@ -243,16 +248,12 @@ class ClockWidget(QWidget):
         )
 
     def _paint_horizontal(self, painter: QPainter, content: QRect) -> None:
-        painter.setFont(self._label_font)
-        painter.setPen(self._text)
-        label_width = QFontMetrics(self._label_font).horizontalAdvance(self._label)
-        painter.drawText(content, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._label)
-
-        x = content.left() + label_width
-        for value, caption, font, color in self._readings():
-            x += self.column_spacing
-            column_width = self._reading_column_width(value, caption, font)
-            block_height = self._reading_block_height(font)
+        x = content.left()
+        for index, (value, caption, font, color, caption_font) in enumerate(self._readings()):
+            if index:
+                x += self.column_spacing
+            column_width = self._reading_column_width(value, caption, font, caption_font)
+            block_height = self._reading_block_height(font, caption_font)
             top = content.top() + max(0, (content.height() - block_height) // 2)
             self._paint_reading(
                 painter,
@@ -261,24 +262,17 @@ class ClockWidget(QWidget):
                 caption,
                 font,
                 color,
+                caption_font,
                 Qt.AlignmentFlag.AlignHCenter,
             )
             x += column_width
 
     def _paint_vertical(self, painter: QPainter, content: QRect) -> None:
-        label_height = QFontMetrics(self._label_font).height()
         y = content.top()
-        painter.setFont(self._label_font)
-        painter.setPen(self._text)
-        painter.drawText(
-            QRect(content.left(), y, content.width(), label_height),
-            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
-            self._label,
-        )
-        y += label_height
-        for value, caption, font, color in self._readings():
-            y += self.row_spacing
-            block_height = self._reading_block_height(font)
+        for index, (value, caption, font, color, caption_font) in enumerate(self._readings()):
+            if index:
+                y += self.row_spacing
+            block_height = self._reading_block_height(font, caption_font)
             self._paint_reading(
                 painter,
                 QRect(content.left(), y, content.width(), block_height),
@@ -286,6 +280,7 @@ class ClockWidget(QWidget):
                 caption,
                 font,
                 color,
+                caption_font,
                 Qt.AlignmentFlag.AlignHCenter,
             )
             y += block_height

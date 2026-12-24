@@ -1396,6 +1396,11 @@
               "$ref": "$_FONT_SIZE_BASE_SMALL"
             },
             "emt_font_weight": "normal",
+            "emt_label_font_family": {
+              "$ref": "$_FONT_FAMILY_PRIMARY"
+            },
+            "emt_label_font_size": 9,
+            "emt_label_font_weight": "bold",
             "white_background_color": {
               "$ref": "$_COLOR_PARCHMENT_WHITE"
             },

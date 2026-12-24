@@ -96,7 +96,7 @@ class TestPlayerStatsPdfClockHabits(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                ("Opening", "0:05", "0:05"),
+                ("Opening", "0:05.0", "0:05.0"),
                 ("Middlegame", "0:10.7", "0:11.6"),
                 ("Endgame", "0:07.3", "0:07.4"),
             ],

@@ -119,11 +119,11 @@ class TestGameSummaryCriticalClock(unittest.TestCase):
         unmarked_best = annotated.white_top_best[0]
         self.assertTrue(marked.under_time_pressure)
         self.assertFalse(unmarked_best.under_time_pressure)
-        self.assertIn(("Think time", "0:15"), marked.tip_details)
-        self.assertIn(("Clock before move", "0:25"), marked.tip_details)
+        self.assertIn(("Think time", "0:15.0"), marked.tip_details)
+        self.assertIn(("Clock before move", "0:25.0"), marked.tip_details)
         self.assertEqual(marked.tip_details[0], ("CPL", "200"))
-        self.assertIn(("Think time", "4:35"), unmarked_best.tip_details)
-        self.assertIn(("Clock before move", "5:00"), unmarked_best.tip_details)
+        self.assertIn(("Think time", "4:35.0"), unmarked_best.tip_details)
+        self.assertIn(("Clock before move", "5:00.0"), unmarked_best.tip_details)
 
         text = "\n".join(
             SummaryTextFormatter.format_critical_moments(
@@ -139,7 +139,7 @@ class TestGameSummaryCriticalClock(unittest.TestCase):
         annotated = annotate_summary_clock(_summary(worst, best), _CLASSICAL_PGN, self._config)
         marked = annotated.white_top_worst[0]
         self.assertFalse(marked.under_time_pressure)
-        self.assertIn(("Think time", "0:04"), marked.tip_details)
+        self.assertIn(("Think time", "0:04.0"), marked.tip_details)
         self.assertFalse(any(label == "Clock before move" for label, _value in marked.tip_details))
 
     def test_games_without_clock_times_stay_unchanged(self) -> None:

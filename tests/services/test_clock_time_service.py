@@ -39,6 +39,30 @@ _EMT_WITH_CLASSICAL = """[Event "Elapsed classical"]
 1. e4 {[%emt 0:00:04]} e5 {[%emt 0:00:06]} *
 """
 
+_CLK_WITH_INCREMENT = """[Event "Remaining increment"]
+[TimeControl "300+2"]
+
+1. e4 {[%clk 0:04:58]} e5 {[%clk 0:04:56]} 2. Nf3 {[%clk 0:04:57]} *
+"""
+
+_CLK_WITH_CLASSICAL = """[Event "Remaining classical"]
+[TimeControl "40/7200"]
+
+1. e4 {[%clk 1:59:50]} e5 {[%clk 1:59:40]} *
+"""
+
+_CLK_AND_EMT_WITH_INCREMENT = """[Event "Both increment"]
+[TimeControl "300+2"]
+
+1. e4 {[%clk 0:04:58] [%emt 0:00:01.7]} *
+"""
+
+_CLK_NEGATIVE_ELAPSED = """[Event "Clock added"]
+[TimeControl "300"]
+
+1. e4 {[%clk 0:05:10]} *
+"""
+
 
 class TestClockTimeService(unittest.TestCase):
     @classmethod
@@ -70,6 +94,7 @@ class TestClockTimeService(unittest.TestCase):
         self.assertFalse(data.can_reconstruct_remaining)
         self.assertTrue(data.has_clock_data())
         self.assertFalse(data.shows_remaining())
+        self.assertTrue(data.shows_elapsed())
 
     def test_reconstructs_remaining_time_from_simple_time_control(self) -> None:
         data = parse_game_clocks(_EMT_WITH_INCREMENT)
@@ -87,6 +112,45 @@ class TestClockTimeService(unittest.TestCase):
         self.assertAlmostEqual(after_black.black_clk, 300 - 6 + 2)
         self.assertAlmostEqual(after_white_again.white_clk, 300 - 4 + 2 - 3 + 2)
         self.assertAlmostEqual(data.mainline_moves()[0].clk_seconds, 298)
+
+    def test_reconstructs_elapsed_time_from_remaining_time(self) -> None:
+        data = parse_game_clocks(_CLK_WITH_INCREMENT)
+        self.assertTrue(data.has_clk)
+        self.assertFalse(data.has_emt)
+        self.assertTrue(data.can_reconstruct_elapsed)
+        self.assertTrue(data.shows_elapsed())
+        moves = data.mainline_moves()
+        self.assertAlmostEqual(moves[0].emt_seconds, 300 - 298 + 2)
+        self.assertAlmostEqual(moves[1].emt_seconds, 300 - 296 + 2)
+        self.assertAlmostEqual(moves[2].emt_seconds, 298 - 297 + 2)
+        start = clock_snapshot_from_pgn(_CLK_WITH_INCREMENT, ())
+        after_white = clock_snapshot_from_pgn(_CLK_WITH_INCREMENT, (0,))
+        after_black = clock_snapshot_from_pgn(_CLK_WITH_INCREMENT, (0, 0))
+        after_white_again = clock_snapshot_from_pgn(_CLK_WITH_INCREMENT, (0, 0, 0))
+        self.assertIsNone(start.white_emt)
+        self.assertAlmostEqual(after_white.white_emt, 4)
+        self.assertIsNone(after_white.black_emt)
+        self.assertAlmostEqual(after_black.black_emt, 6)
+        self.assertAlmostEqual(after_white_again.white_emt, 3)
+
+    def test_prefers_encoded_elapsed_time_over_the_derived_value(self) -> None:
+        data = parse_game_clocks(_CLK_AND_EMT_WITH_INCREMENT)
+        self.assertAlmostEqual(data.mainline_moves()[0].emt_seconds, 1.7)
+
+    def test_does_not_reconstruct_elapsed_time_for_classical_controls(self) -> None:
+        data = parse_game_clocks(_CLK_WITH_CLASSICAL)
+        snapshot = clock_snapshot_from_pgn(_CLK_WITH_CLASSICAL, (0,))
+        self.assertFalse(data.can_reconstruct_elapsed)
+        self.assertFalse(data.shows_elapsed())
+        self.assertIsNone(snapshot.white_emt)
+        self.assertAlmostEqual(snapshot.white_clk, 1 * 3600 + 59 * 60 + 50)
+
+    def test_does_not_reconstruct_negative_elapsed_time(self) -> None:
+        data = parse_game_clocks(_CLK_NEGATIVE_ELAPSED)
+        snapshot = clock_snapshot_from_pgn(_CLK_NEGATIVE_ELAPSED, (0,))
+        self.assertTrue(data.can_reconstruct_elapsed)
+        self.assertIsNone(data.mainline_moves()[0].emt_seconds)
+        self.assertIsNone(snapshot.white_emt)
 
     def test_does_not_reconstruct_remaining_time_for_classical_controls(self) -> None:
         data = parse_game_clocks(_EMT_WITH_CLASSICAL)
@@ -123,9 +187,9 @@ class TestClockTimeService(unittest.TestCase):
 
     def test_format_uses_config_rules(self) -> None:
         self.assertEqual(format_clock_time(None, self.format_config), self.format_config["missing_value"])
-        self.assertEqual(format_clock_time(5 * 60 + 1, self.format_config), "5:01")
+        self.assertEqual(format_clock_time(5 * 60 + 1, self.format_config), "5:01.0")
         self.assertEqual(format_clock_time(4 * 60 + 58.3, self.format_config), "4:58.3")
-        self.assertEqual(format_clock_time(3600 + 4 * 60 + 5, self.format_config), "1:04:05")
+        self.assertEqual(format_clock_time(3600 + 4 * 60 + 5, self.format_config), "1:04:05.0")
 
 
 if __name__ == "__main__":

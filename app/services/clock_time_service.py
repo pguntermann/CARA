@@ -44,6 +44,7 @@ class GameClockData:
     has_clk: bool
     has_emt: bool
     can_reconstruct_remaining: bool = False
+    can_reconstruct_elapsed: bool = False
 
     def has_clock_data(self) -> bool:
         """True when the game encodes at least one ``[%clk]`` or ``[%emt]`` value."""
@@ -52,6 +53,10 @@ class GameClockData:
     def shows_remaining(self) -> bool:
         """True when remaining time is encoded or can be reconstructed."""
         return self.has_clk or self.can_reconstruct_remaining
+
+    def shows_elapsed(self) -> bool:
+        """True when elapsed time is encoded or can be reconstructed."""
+        return self.has_emt or self.can_reconstruct_elapsed
 
     def mainline_moves(self) -> Tuple[MoveClock, ...]:
         """Main-line clock samples, in move order."""
@@ -113,7 +118,7 @@ def format_clock_time(seconds: Optional[float], format_config: Mapping[str, Any]
         body = f"{hours}:{minutes:02d}:{secs:02d}"
     else:
         body = f"{minutes}:{secs:02d}"
-    if fraction_digits and fraction:
+    if fraction_digits:
         frac_text = f"{fraction:.{fraction_digits}f}"[1:]
         body = f"{body}{frac_text}"
     return body
@@ -121,7 +126,13 @@ def format_clock_time(seconds: Optional[float], format_config: Mapping[str, Any]
 
 def parse_game_clocks(pgn_text: str) -> GameClockData:
     """Parse every ``[%clk]`` and ``[%emt]`` annotation in a PGN game."""
-    empty = GameClockData(moves=(), has_clk=False, has_emt=False, can_reconstruct_remaining=False)
+    empty = GameClockData(
+        moves=(),
+        has_clk=False,
+        has_emt=False,
+        can_reconstruct_remaining=False,
+        can_reconstruct_elapsed=False,
+    )
     if not (pgn_text or "").strip():
         return empty
     game = chess.pgn.read_game(io.StringIO(pgn_text))
@@ -152,6 +163,7 @@ def parse_game_clocks_from_game(game: chess.pgn.Game) -> GameClockData:
         mover_is_white = node.board().turn == chess.BLACK
         before = white_before if mover_is_white else black_before
         effective = _effective_remaining(clk, emt, before, time_control)
+        elapsed = _effective_elapsed(emt, before, clk, time_control)
         if mover_is_white:
             remaining_at[path] = (effective, black_before)
         else:
@@ -173,15 +185,17 @@ def parse_game_clocks_from_game(game: chess.pgn.Game) -> GameClockData:
                 is_white=board_after.turn == chess.BLACK,
                 san=san,
                 clk_seconds=effective if effective is not None else clk,
-                emt_seconds=emt,
+                emt_seconds=elapsed,
             )
         )
     can_reconstruct = bool(time_control is not None and has_emt)
+    can_reconstruct_elapsed = bool(time_control is not None and has_clk)
     return GameClockData(
         moves=tuple(moves),
         has_clk=has_clk,
         has_emt=has_emt,
         can_reconstruct_remaining=can_reconstruct,
+        can_reconstruct_elapsed=can_reconstruct_elapsed,
     )
 
 
@@ -204,14 +218,15 @@ def clock_snapshot_at_path(game: chess.pgn.Game, path: Sequence[int]) -> ClockSn
         mover_is_white = node.board().turn == chess.BLACK
         before = white_clk if mover_is_white else black_clk
         effective = _effective_remaining(clk, emt, before, time_control)
+        elapsed = _effective_elapsed(emt, before, clk, time_control)
         if mover_is_white:
             white_clk = effective
-            if emt is not None:
-                white_emt = emt
+            if elapsed is not None:
+                white_emt = elapsed
         else:
             black_clk = effective
-            if emt is not None:
-                black_emt = emt
+            if elapsed is not None:
+                black_emt = elapsed
     target = node_at_path(game, path)
     board = target.board() if target is not None else game.board()
     return ClockSnapshot(
@@ -266,6 +281,25 @@ def _effective_remaining(
     if remaining < 0:
         return None
     return remaining
+
+
+def _effective_elapsed(
+    encoded_emt: Optional[float],
+    remaining_before: Optional[float],
+    encoded_clk: Optional[float],
+    time_control: Optional[SimpleTimeControl],
+) -> Optional[float]:
+    """Prefer encoded elapsed time; otherwise reconstruct it from remaining time."""
+    if encoded_emt is not None:
+        return encoded_emt
+    if encoded_clk is None or time_control is None or remaining_before is None:
+        return None
+    elapsed = (
+        float(remaining_before) - float(encoded_clk) + float(time_control.increment_seconds)
+    )
+    if elapsed < 0:
+        return None
+    return elapsed
 
 
 def _iter_move_nodes(game: chess.pgn.Game) -> Iterator[Tuple[Path, chess.pgn.ChildNode]]:

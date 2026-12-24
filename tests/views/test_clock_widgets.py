@@ -33,6 +33,12 @@ _EMT_INCREMENT_PGN = """[Event "Elapsed increment"]
 1. e4 { [%emt 0:00:04] } e5 { [%emt 0:00:06] } *
 """
 
+_CLK_INCREMENT_PGN = """[Event "Remaining increment"]
+[TimeControl "300+2"]
+
+1. e4 { [%clk 0:04:58] } e5 { [%clk 0:04:56] } *
+"""
+
 
 def _app() -> QApplication:
     return QApplication.instance() or QApplication([])
@@ -80,8 +86,10 @@ class TestClockWidgets(unittest.TestCase):
         self.assertTrue(board.black_clock_widget.isVisible())
         self.assertIn("white_clock_widget", board._chrome_slots)
         self.assertIn("black_clock_widget", board._chrome_slots)
-        self.assertEqual(board.white_clock_widget._primary_text(), "4:58")
-        self.assertEqual(board.white_clock_widget._secondary_text(), "0:02")
+        self.assertEqual(board.white_clock_widget._primary_text(), "4:58.0")
+        self.assertEqual(board.white_clock_widget._secondary_text(), "0:02.0")
+        self.assertEqual(board.white_clock_widget.toolTip(), "")
+        self.assertEqual(board.black_clock_widget.toolTip(), "")
         self.assertEqual(
             board.white_clock_widget._captions(),
             [self.config["clock_time"]["remaining_label"], self.config["clock_time"]["elapsed_label"]],
@@ -125,13 +133,40 @@ class TestClockWidgets(unittest.TestCase):
         self.app.processEvents()
 
         self.assertTrue(board.white_clock_widget.isVisible())
-        self.assertEqual(board.white_clock_widget._primary_text(), "4:58")
-        self.assertEqual(board.white_clock_widget._secondary_text(), "0:04")
+        self.assertEqual(board.white_clock_widget._primary_text(), "4:58.0")
+        self.assertEqual(board.white_clock_widget._secondary_text(), "0:04.0")
         self.assertEqual(
             board.white_clock_widget._captions(),
             [self.config["clock_time"]["remaining_label"], self.config["clock_time"]["elapsed_label"]],
         )
-        self.assertEqual(board.black_clock_widget._primary_text(), "5:00")
+        self.assertEqual(board.black_clock_widget._primary_text(), "5:00.0")
+
+    def test_clock_widgets_reconstruct_elapsed_time_from_remaining_time(self) -> None:
+        board = self._board()
+        game_model = GameModel()
+        game_model.set_active_game(GameData(1, pgn=_CLK_INCREMENT_PGN))
+        game_model.set_active_path((0,))
+        board.set_game_model(game_model)
+        board.show()
+        self.app.processEvents()
+
+        self.assertTrue(board.white_clock_widget.isVisible())
+        self.assertEqual(board.white_clock_widget._primary_text(), "4:58.0")
+        self.assertEqual(board.white_clock_widget._secondary_text(), "0:04.0")
+        self.assertEqual(
+            board.white_clock_widget._captions(),
+            [self.config["clock_time"]["remaining_label"], self.config["clock_time"]["elapsed_label"]],
+        )
+        self.assertEqual(board.black_clock_widget._primary_text(), "5:00.0")
+        self.assertEqual(
+            board.black_clock_widget._secondary_text(),
+            self.config["clock_time"]["missing_value"],
+        )
+
+        game_model.set_active_path((0, 0))
+        self.app.processEvents()
+        self.assertEqual(board.black_clock_widget._primary_text(), "4:56.0")
+        self.assertEqual(board.black_clock_widget._secondary_text(), "0:06.0")
 
     def test_clock_captions_follow_the_encoded_time_kinds(self) -> None:
         board = self._board()
@@ -147,6 +182,10 @@ class TestClockWidgets(unittest.TestCase):
 
         widget.set_reading(clk_seconds=90, emt_seconds=12, show_clk=True, show_emt=True, active=False)
         self.assertEqual(widget._captions(), [remaining, elapsed])
+        remaining_caption_font = widget._readings()[0][4]
+        elapsed_caption_font = widget._readings()[1][4]
+        self.assertLess(elapsed_caption_font.pointSize(), remaining_caption_font.pointSize())
+        self.assertLess(elapsed_caption_font.pointSize(), widget._readings()[1][2].pointSize())
 
 
 if __name__ == "__main__":

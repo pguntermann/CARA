@@ -82,15 +82,15 @@ class TestEvaluationGraphHover(unittest.TestCase):
         self.assertEqual(first.subtitle, "Best Move")
         self.assertIn(("CPL", "12"), first.details)
         self.assertIn(("Best", "e4"), first.details)
-        self.assertIn(("Think time", "0:10"), first.details)
-        self.assertIn(("Clock before move", "5:00"), first.details)
+        self.assertIn(("Think time", "0:10.0"), first.details)
+        self.assertIn(("Clock before move", "5:00.0"), first.details)
 
         last = view._evaluation_graph_tip(3)
         self.assertIsNotNone(last)
         assert last is not None
         self.assertEqual(last.title, "2. Nf3")
-        self.assertIn(("Think time", "4:25"), last.details)
-        self.assertIn(("Clock before move", "4:50"), last.details)
+        self.assertIn(("Think time", "4:25.0"), last.details)
+        self.assertIn(("Clock before move", "4:50.0"), last.details)
         self.assertIsNone(view._evaluation_graph_tip(0))
         view.close()
 

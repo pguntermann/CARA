@@ -3761,7 +3761,7 @@ class ChessBoardWidget(QWidget):
         self._clock_snapshot = snapshot
 
         show_clk = bool(has_data and self._clock_game_data.shows_remaining())
-        show_emt = bool(has_data and self._clock_game_data.has_emt)
+        show_emt = bool(has_data and self._clock_game_data.shows_elapsed())
         before = (
             white.isVisible(),
             black.isVisible(),
