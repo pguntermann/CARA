@@ -750,6 +750,38 @@ class PlayerStatsController(QObject):
             "Blunder", match_startswith=False, max_moves=max_moves, sort_cpl_ascending=False
         )
 
+    def get_pressure_blunders_with_sources_and_ply(
+        self, max_moves: int
+    ) -> List[Tuple["GameData", str, int]]:
+        """Blunders played with little remaining clock, worst CPL first."""
+        if max_moves <= 0 or self.current_stats is None:
+            return []
+        refs = list(self.current_stats.clock_stats.pressure_blunder_refs)[:max_moves]
+        if not refs:
+            return []
+        analyzed_games = self._current_analyzed_games
+        games = []
+        seen_games = set()
+        for ref in refs:
+            if 0 <= ref.game_index < len(analyzed_games):
+                game = analyzed_games[ref.game_index]
+                if id(game) not in seen_games:
+                    seen_games.add(id(game))
+                    games.append(game)
+        game_to_source: Dict["GameData", str] = {}
+        for game, source_name in self._map_games_to_sources(games):
+            game_to_source[game] = source_name
+        results: List[Tuple["GameData", str, int]] = []
+        for ref in refs:
+            if not (0 <= ref.game_index < len(analyzed_games)):
+                continue
+            game = analyzed_games[ref.game_index]
+            source_name = game_to_source.get(game)
+            if not source_name:
+                continue
+            results.append((game, source_name, ref.ply))
+        return results
+
     def _significant_move_rows_for_assessment(
         self,
         assessment_match: str,
@@ -874,8 +906,9 @@ class PlayerStatsController(QObject):
         max_brilliant: int,
         max_misses: int,
         max_blunders: int,
+        max_pressure_blunders: int,
     ) -> Dict[str, List[Dict[str, Any]]]:
-        """Return Brilliant / Misses / Blunders exemplar rows for the PDF report."""
+        """Return Brilliant / Misses / Blunders / pressure-blunder exemplar rows for the PDF report."""
         return {
             "brilliant": self._significant_move_rows_for_assessment(
                 "Brilliant",
@@ -895,7 +928,62 @@ class PlayerStatsController(QObject):
                 max_moves=max_blunders,
                 sort_cpl_ascending=False,
             ),
+            "pressure_blunders": self._pressure_blunder_rows_for_report(max_pressure_blunders),
         }
+
+    def _pressure_blunder_rows_for_report(self, max_moves: int) -> List[Dict[str, Any]]:
+        """PDF rows for blunders played with little remaining clock."""
+        if self.current_stats is None or max_moves <= 0:
+            return []
+        refs = self.current_stats.clock_stats.pressure_blunder_refs[:max_moves]
+        rows: List[Dict[str, Any]] = []
+        try:
+            import chess as _chess
+            starting_fen = _chess.STARTING_FEN
+        except Exception:
+            starting_fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        for ref in refs:
+            if not (0 <= ref.game_index < len(self._current_analyzed_games)):
+                continue
+            game = self._current_analyzed_games[ref.game_index]
+            is_white = player_is_white(
+                game.white, game.black, self._current_player, name_is_regex=self._current_player_is_regex
+            )
+            moves = self._analysis_moves_for_session_game(ref.game_index, game)
+            if not moves:
+                continue
+            move_number = (ref.ply + 1) // 2
+            move = next((item for item in moves if item.move_number == move_number), None)
+            if move is None:
+                continue
+            san = move.white_move if is_white else move.black_move
+            if not san:
+                continue
+            if is_white:
+                fen_after = (move.fen_white or "").strip()
+                if move_number <= 1:
+                    fen_before = starting_fen
+                else:
+                    prev = next((item for item in moves if item.move_number == move_number - 1), None)
+                    fen_before = (prev.fen_black or "").strip() if prev is not None else ""
+            else:
+                fen_after = (move.fen_black or "").strip()
+                fen_before = (move.fen_white or "").strip()
+            opponent = game.black if is_white else game.white
+            notation = f"{move_number}. {san}" if is_white else f"{move_number}... {san}"
+            rows.append(
+                {
+                    "move": notation,
+                    "san": san,
+                    "opponent": str(opponent or "—"),
+                    "color": "White" if is_white else "Black",
+                    "date": str(getattr(game, "date", "") or "—"),
+                    "cpl": float(ref.cpl),
+                    "fen": fen_after,
+                    "fen_before": fen_before,
+                }
+            )
+        return rows
 
     def _analysis_moves_for_session_game(
         self, game_index: int, game: "GameData"

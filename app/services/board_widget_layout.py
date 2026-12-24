@@ -14,6 +14,8 @@ WIDGET_IDS: Tuple[str, ...] = (
     "game_tags_widget",
     "turn_indicator",
     "castling_rights_widget",
+    "black_clock_widget",
+    "white_clock_widget",
 )
 
 WIDGET_LABELS: Dict[str, str] = {
@@ -22,6 +24,8 @@ WIDGET_LABELS: Dict[str, str] = {
     "game_tags_widget": "Game tags",
     "turn_indicator": "Turn indicator",
     "castling_rights_widget": "Castling rights",
+    "black_clock_widget": "Black clock",
+    "white_clock_widget": "White clock",
 }
 
 STRETCH_WIDGETS = frozenset({"evaluation_bar"})
@@ -32,6 +36,8 @@ DEFAULT_LAYOUT: Dict[str, Dict[str, Any]] = {
     "game_tags_widget": {"side": "right", "align": "start", "order": 1},
     "turn_indicator": {"side": "right", "align": "end", "order": 0},
     "castling_rights_widget": {"side": "right", "align": "end", "order": 1},
+    "white_clock_widget": {"side": "bottom", "align": "end", "order": 0},
+    "black_clock_widget": {"side": "bottom", "align": "end", "order": 1},
 }
 
 MIN_STRETCH_SIZE = 40

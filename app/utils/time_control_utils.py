@@ -1,7 +1,16 @@
 """Utilities for interpreting PGN TimeControl and mapping to TC Type labels."""
 
 import re
+from dataclasses import dataclass
 from typing import Any, Dict, Optional
+
+
+@dataclass(frozen=True)
+class SimpleTimeControl:
+    """Sudden-death or increment control: base seconds plus increment after each move."""
+
+    base_seconds: int
+    increment_seconds: int
 
 
 # Default thresholds (seconds): base time per player
@@ -47,6 +56,19 @@ def _parse_base_seconds(time_control: str) -> Optional[int]:
             # Base time per "period" of moves -> use full period in seconds
             return seconds
     return None
+
+
+def parse_simple_increment_time_control(time_control: str) -> Optional[SimpleTimeControl]:
+    """Parse ``300`` or ``300+3``. Other TimeControl forms return None."""
+    text = (time_control or "").strip()
+    match = re.fullmatch(r"(\d+)(?:\+(\d+))?", text)
+    if match is None:
+        return None
+    base_seconds = int(match.group(1))
+    increment_seconds = int(match.group(2) or 0)
+    if base_seconds <= 0:
+        return None
+    return SimpleTimeControl(base_seconds=base_seconds, increment_seconds=increment_seconds)
 
 
 def get_base_seconds(time_control: str) -> Optional[int]:

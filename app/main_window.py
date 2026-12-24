@@ -974,6 +974,10 @@ class MainWindow(QMainWindow):
         """Open blunders for the current player in a Search Results tab."""
         self._open_significant_moves_in_search_results("blunders")
 
+    def _open_pressure_blunders_in_search_results(self) -> None:
+        """Open blunders played with little remaining clock in a Search Results tab."""
+        self._open_significant_moves_in_search_results("pressure_blunders")
+
     def _open_significant_moves_in_search_results(self, move_type: str) -> None:
         """Open brilliant moves, misses, or blunders in a Search Results tab."""
         if not hasattr(self, "database_panel"):
@@ -986,15 +990,19 @@ class MainWindow(QMainWindow):
             cfg = significant_config.get("brilliant_moves") or player_stats_config.get("brilliant_moves", {})
         elif move_type == "misses":
             cfg = significant_config.get("misses", {})
+        elif move_type == "pressure_blunders":
+            cfg = significant_config["pressure_blunders"]
         else:
             cfg = significant_config.get("blunders", {})
-        max_moves = int(cfg.get("max_moves", 999))
+        max_moves = int(cfg.get("max_moves", 999)) if move_type != "pressure_blunders" else int(cfg["max_moves"])
 
         stats_controller = self.controller.get_player_stats_controller()
         if move_type == "brilliant":
             items = stats_controller.get_top_brilliant_moves_with_sources_and_ply(max_moves)
         elif move_type == "misses":
             items = stats_controller.get_top_misses_with_sources_and_ply(max_moves)
+        elif move_type == "pressure_blunders":
+            items = stats_controller.get_pressure_blunders_with_sources_and_ply(max_moves)
         else:
             items = stats_controller.get_top_blunders_with_sources_and_ply(max_moves)
         if not items:
@@ -1922,6 +1930,14 @@ class MainWindow(QMainWindow):
         """Handle game tags widget visibility change to update menu toggle."""
         self._update_game_tags_widget_action_state(show)
 
+    def _on_white_clock_widget_visibility_changed(self, show: bool) -> None:
+        """Handle white clock widget visibility change to update menu toggle."""
+        self._update_white_clock_widget_action_state(show)
+
+    def _on_black_clock_widget_visibility_changed(self, show: bool) -> None:
+        """Handle black clock widget visibility change to update menu toggle."""
+        self._update_black_clock_widget_action_state(show)
+
     def _on_castling_rights_widget_visibility_changed(self, show: bool) -> None:
         """Handle castling rights widget visibility change to update menu toggle."""
         self._update_castling_rights_widget_action_state(show)
@@ -1952,6 +1968,16 @@ class MainWindow(QMainWindow):
         """Update the game tags widget visibility menu action toggle state."""
         if hasattr(self, 'game_tags_widget_action'):
             self.game_tags_widget_action.setChecked(show)
+
+    def _update_white_clock_widget_action_state(self, show: bool) -> None:
+        """Update the white clock widget visibility menu action toggle state."""
+        if hasattr(self, "white_clock_widget_action"):
+            self.white_clock_widget_action.setChecked(show)
+
+    def _update_black_clock_widget_action_state(self, show: bool) -> None:
+        """Update the black clock widget visibility menu action toggle state."""
+        if hasattr(self, "black_clock_widget_action"):
+            self.black_clock_widget_action.setChecked(show)
 
     def _update_castling_rights_widget_action_state(self, show: bool) -> None:
         """Update the castling rights widget visibility menu action toggle state."""
@@ -2133,6 +2159,7 @@ class MainWindow(QMainWindow):
                 self.detail_panel.player_stats_view._on_open_brilliant_moves_in_search_results = self._open_brilliant_moves_in_search_results
                 self.detail_panel.player_stats_view._on_open_misses_in_search_results = self._open_misses_in_search_results
                 self.detail_panel.player_stats_view._on_open_blunders_in_search_results = self._open_blunders_in_search_results
+                self.detail_panel.player_stats_view._on_open_pressure_blunders_in_search_results = self._open_pressure_blunders_in_search_results
             # Inject selected-games callback for Player Stats "Selected games (Active/All)" source
             player_stats_controller = self.controller.get_player_stats_controller()
             player_stats_controller.set_get_selected_games_callback(
@@ -3837,7 +3864,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "game_info_center_mode_group"):
             return
         if mode not in ("center_in_view", "center_over_board"):
-            mode = "center_in_view"
+            mode = "center_over_board"
         self.game_info_center_mode_group.blockSignals(True)
         try:
             self.game_info_center_in_view_action.setChecked(mode == "center_in_view")
@@ -4742,6 +4769,14 @@ class MainWindow(QMainWindow):
         show_game_tags_widget = board_visibility.get("show_game_tags_widget", True)
         board_model.set_show_game_tags_widget(show_game_tags_widget)
         self._update_game_tags_widget_action_state(show_game_tags_widget)
+
+        show_white_clock_widget = board_visibility.get("show_white_clock_widget", True)
+        board_model.set_show_white_clock_widget(show_white_clock_widget)
+        self._update_white_clock_widget_action_state(show_white_clock_widget)
+
+        show_black_clock_widget = board_visibility.get("show_black_clock_widget", True)
+        board_model.set_show_black_clock_widget(show_black_clock_widget)
+        self._update_black_clock_widget_action_state(show_black_clock_widget)
         
         board_model.set_widget_layout(board_visibility.get("widget_layout"))
         board_model.set_lock_widget_layout(bool(board_visibility.get("lock_widget_layout", False)))
@@ -4808,9 +4843,9 @@ class MainWindow(QMainWindow):
             if chessboard is not None and hasattr(chessboard, "set_board_animations_enabled"):
                 chessboard.set_board_animations_enabled(bool(enable_board_animations))
         
-        game_info_center_mode = board_visibility.get("game_info_center_mode", "center_in_view")
+        game_info_center_mode = board_visibility.get("game_info_center_mode", "center_over_board")
         if game_info_center_mode not in ("center_in_view", "center_over_board"):
-            game_info_center_mode = "center_in_view"
+            game_info_center_mode = "center_over_board"
         if hasattr(self, "main_panel"):
             self.main_panel.set_game_info_center_mode(game_info_center_mode)
         self._sync_game_info_center_menu_actions(game_info_center_mode)

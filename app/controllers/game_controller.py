@@ -40,6 +40,8 @@ def _normalize_pgn_comment_text(text: str) -> str:
 
 _NON_STANDARD_INLINE_TAG_RE = re.compile(r"\[%[^\]]+\]")
 _VARIATION_ARROW_IN_COMMENT_RE = re.compile(r"\(\s*->\s*[^)]+\)")
+# Machine clock tags. ``\b`` keeps names such as ``[%clock]`` out of the match.
+_CLOCK_TIME_TAG_RE = re.compile(r"\[%\s*(?:clk|emt)\b[^\]]*\]", re.IGNORECASE)
 
 
 def _pgn_child_node_raw_comment(node: chess.pgn.ChildNode) -> str:
@@ -75,14 +77,31 @@ def _comment_text_for_moves_list_display(raw: str) -> str:
     return t
 
 
-def _pgn_child_node_comment_joined(node: chess.pgn.ChildNode) -> str:
-    """Single string for the move-comment dialog.
+def _clock_time_tags(raw: str) -> List[str]:
+    """Return ``[%clk]`` and ``[%emt]`` tags from a comment, in their original order."""
+    return [match.group(0) for match in _CLOCK_TIME_TAG_RE.finditer(raw or "")]
+
+
+def _comment_text_for_edit(raw: str) -> str:
+    """Human comment text for the edit dialog, without clock-time tags.
 
     PGN export may wrap long ``{ ... }`` comments across lines at the configured width; those
     newlines are not meaningful for editing. Collapse whitespace the same way as when applying
     from the dialog (``_normalize_pgn_comment_text``) so reopen shows one line per field.
     """
-    return _normalize_pgn_comment_text(_pgn_child_node_raw_comment(node))
+    return _normalize_pgn_comment_text(_CLOCK_TIME_TAG_RE.sub(" ", raw or ""))
+
+
+def _comment_with_preserved_clock_tags(original_raw: str, edited: str) -> str:
+    """Keep the original clock tags and drop any clock tags typed into the edited text."""
+    body = _comment_text_for_edit(edited)
+    tags = _clock_time_tags(original_raw)
+    if not tags:
+        return body
+    preserved = " ".join(tags)
+    if body:
+        return f"{body} {preserved}"
+    return preserved
 
 
 def _set_pgn_child_node_comment(node: chess.pgn.ChildNode, text: str) -> None:
@@ -895,10 +914,12 @@ class GameController:
             if loc is None:
                 return None
             wnode, has_black = loc
-            white_c = _pgn_child_node_comment_joined(wnode)
+            white_c = _comment_text_for_edit(_pgn_child_node_raw_comment(wnode))
             black_c = ""
             if has_black:
-                black_c = _pgn_child_node_comment_joined(wnode.variation(0))
+                black_c = _comment_text_for_edit(
+                    _pgn_child_node_raw_comment(wnode.variation(0))
+                )
             return (white_c, black_c, has_black)
         except Exception as e:
             LoggingService.get_instance().error(
@@ -923,9 +944,20 @@ class GameController:
             if loc is None:
                 return False, "Move row is out of range."
             wnode, has_black = loc
-            _set_pgn_child_node_comment(wnode, white_comment)
+            _set_pgn_child_node_comment(
+                wnode,
+                _comment_with_preserved_clock_tags(
+                    _pgn_child_node_raw_comment(wnode), white_comment
+                ),
+            )
             if has_black:
-                _set_pgn_child_node_comment(wnode.variation(0), black_comment)
+                black_node = wnode.variation(0)
+                _set_pgn_child_node_comment(
+                    black_node,
+                    _comment_with_preserved_clock_tags(
+                        _pgn_child_node_raw_comment(black_node), black_comment
+                    ),
+                )
             game.pgn = PgnService.export_game_to_pgn(chess_game)
 
             from app.services.analysis_data_storage_service import AnalysisDataStorageService
@@ -963,7 +995,7 @@ class GameController:
             san = board_before.san(node.move)
             is_white = board_before.turn == chess.WHITE
             move_number = int(board_before.fullmove_number)
-            comment = _pgn_child_node_comment_joined(node)
+            comment = _comment_text_for_edit(_pgn_child_node_raw_comment(node))
             return (comment, san, move_number, is_white)
         except Exception as e:
             LoggingService.get_instance().error(
@@ -984,7 +1016,12 @@ class GameController:
             node = node_at_path(chess_game, path)
             if node is None or not isinstance(node, chess.pgn.ChildNode):
                 return False, "Current position is not in the game."
-            _set_pgn_child_node_comment(node, text)
+            _set_pgn_child_node_comment(
+                node,
+                _comment_with_preserved_clock_tags(
+                    _pgn_child_node_raw_comment(node), text
+                ),
+            )
             game.pgn = PgnService.export_game_to_pgn(chess_game)
             return True, ""
         except Exception as e:

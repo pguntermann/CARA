@@ -20,9 +20,11 @@ from PyQt6.QtGui import (
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtCore import Qt, QRect, QRectF, QPointF, QTimer, QPoint, QByteArray, QVariantAnimation, QEasingCurve, QEvent
 from pathlib import Path
+import io
 import sys
 from colorsys import rgb_to_hls, hls_to_rgb
 import chess
+import chess.pgn
 from dataclasses import dataclass
 from typing import Dict, Any, Optional, List, Tuple, TYPE_CHECKING
 
@@ -38,6 +40,11 @@ from app.views.widgets.material_widget import MaterialWidget
 from app.views.widgets.evaluation_bar_widget import EvaluationBarWidget
 from app.views.widgets.game_tags_widget import GameTagsWidget
 from app.views.widgets.castling_rights_widget import CastlingRightsWidget
+from app.views.widgets.clock_widget import ClockWidget
+from app.services.clock_time_service import (
+    clock_snapshot_at_path,
+    parse_game_clocks_from_game,
+)
 from app.services.board_widget_layout import (
     STRETCH_WIDGETS,
     WIDGET_LABELS,
@@ -45,6 +52,7 @@ from app.services.board_widget_layout import (
     layout_fingerprint,
     normalize_layout,
     pack_aligned_side,
+    place_widget,
     visible_widgets,
     widgets_on_side,
 )
@@ -104,6 +112,15 @@ class ChessBoardWidget(QWidget):
         self.game_tags_widget = GameTagsWidget(self.config, self)
         self.game_tags_widget.setParent(self)
         self.game_tags_widget.setVisible(True)
+
+        self.white_clock_widget = ClockWidget(self.config, is_white=True, parent=self)
+        self.white_clock_widget.setVisible(False)
+        self.black_clock_widget = ClockWidget(self.config, is_white=False, parent=self)
+        self.black_clock_widget.setVisible(False)
+        self._clock_game_data = None
+        self._clock_parsed_game = None
+        self._clock_pgn = ""
+        self._clock_snapshot = None
 
         # Castling rights widget (pills) anchored near the turn indicator.
         self.castling_rights_widget = CastlingRightsWidget(self.config, None, self)
@@ -251,7 +268,7 @@ class ChessBoardWidget(QWidget):
         # Turn indicator
         indicator_config = board_config.get('turn_indicator', {})
         self.indicator_size = indicator_config.get('size', 16)
-        self.indicator_padding = indicator_config.get('padding', [0, 0, 10, 10])
+        self.indicator_padding = indicator_config.get('padding', [0, 0, 10, 14])
         self.indicator_white_color = indicator_config.get('white_color', [250, 250, 250])
         self.indicator_black_color = indicator_config.get('black_color', [40, 40, 40])
         
@@ -303,6 +320,7 @@ class ChessBoardWidget(QWidget):
         # Evaluation bar padding
         eval_bar_config = board_config.get('evaluation_bar', {})
         self.eval_bar_padding_left = eval_bar_config.get('padding_left', 40)
+        self.eval_bar_padding_horizontal = eval_bar_config.get('padding_horizontal', 14)
         self._load_widget_layout_style(board_config)
         
         # Positional plans - load configs for up to 3 trajectories
@@ -472,6 +490,7 @@ class ChessBoardWidget(QWidget):
         self._cached_layout_fingerprint = None
         self._cached_chrome_visibility = None
         self._cached_game_tags_extent = None
+        self._cached_clock_extent = None
         self._game_tags_cross_override: Optional[int] = None
         self._material_along_limit: Optional[int] = None
         self._widget_layout = default_layout()
@@ -485,6 +504,7 @@ class ChessBoardWidget(QWidget):
         self._chrome_drop_align: Optional[str] = None
         self._chrome_drop_index: Optional[int] = None
         self._chrome_drop_overlay: Optional[QWidget] = None
+        self._chrome_preview_measuring = False
         self._widget_layout_locked = False
         # Load piece SVGs
         self._load_pieces()
@@ -533,6 +553,7 @@ class ChessBoardWidget(QWidget):
         chrome_visibility = self._chrome_visibility()
         layout_key = layout_fingerprint(self._widget_layout)
         game_tags_extent = self._game_tags_extent()
+        clock_extent = self._clock_extent()
         
         # Check if cache is valid
         border_size = self._effective_border_size()
@@ -545,7 +566,8 @@ class ChessBoardWidget(QWidget):
             getattr(self, '_cached_border_size', None) == border_size and
             getattr(self, '_cached_layout_fingerprint', None) == layout_key and
             getattr(self, '_cached_chrome_visibility', None) == chrome_visibility and
-            getattr(self, '_cached_game_tags_extent', None) == game_tags_extent):
+            getattr(self, '_cached_game_tags_extent', None) == game_tags_extent and
+            getattr(self, '_cached_clock_extent', None) == clock_extent):
             return self._cached_dimensions
         
         # Calculate coordinate border width
@@ -623,6 +645,7 @@ class ChessBoardWidget(QWidget):
         self._cached_layout_fingerprint = layout_key
         self._cached_chrome_visibility = chrome_visibility
         self._cached_game_tags_extent = game_tags_extent
+        self._cached_clock_extent = clock_extent
         
         return self._cached_dimensions
     
@@ -637,6 +660,7 @@ class ChessBoardWidget(QWidget):
         self._cached_layout_fingerprint = None
         self._cached_chrome_visibility = None
         self._cached_game_tags_extent = None
+        self._cached_clock_extent = None
 
     def _game_tags_extent(self) -> Optional[Tuple[str, int, int, int]]:
         tags = getattr(self, "game_tags_widget", None)
@@ -647,7 +671,7 @@ class ChessBoardWidget(QWidget):
         cross = int(tags.preferred_cross_size(side, along))
         return side, along, cross, len(getattr(tags, "_chips", []))
 
-    def _chrome_visibility(self) -> Tuple[bool, bool, bool, bool, bool]:
+    def _chrome_visibility(self) -> Tuple[bool, bool, bool, bool, bool, bool, bool]:
         castling_visible = bool(
             getattr(self, "castling_rights_widget", None) and self.castling_rights_widget.isVisible()
         )
@@ -657,17 +681,34 @@ class ChessBoardWidget(QWidget):
             bool(getattr(self, "game_tags_widget", None) and self.game_tags_widget.isVisible()),
             bool(self.show_turn_indicator),
             castling_visible,
+            bool(getattr(self, "white_clock_widget", None) and self.white_clock_widget.isVisible()),
+            bool(getattr(self, "black_clock_widget", None) and self.black_clock_widget.isVisible()),
         )
 
     def _chrome_visibility_map(self) -> Dict[str, bool]:
-        eval_on, material_on, tags_on, turn_on, castling_on = self._chrome_visibility()
+        eval_on, material_on, tags_on, turn_on, castling_on, white_clock_on, black_clock_on = (
+            self._chrome_visibility()
+        )
         return {
             "evaluation_bar": eval_on,
             "material_widget": material_on,
             "game_tags_widget": tags_on,
             "turn_indicator": turn_on,
             "castling_rights_widget": castling_on,
+            "white_clock_widget": white_clock_on,
+            "black_clock_widget": black_clock_on,
         }
+
+    def _clock_extent(self) -> Tuple[Optional[Tuple[int, int]], Optional[Tuple[int, int]]]:
+        def _size(widget: Optional[QWidget]) -> Optional[Tuple[int, int]]:
+            if widget is None or not widget.isVisible():
+                return None
+            return int(widget.width()), int(widget.height())
+
+        return (
+            _size(getattr(self, "white_clock_widget", None)),
+            _size(getattr(self, "black_clock_widget", None)),
+        )
 
     def _board_config(self) -> Dict[str, Any]:
         return self.config.get("ui", {}).get("panels", {}).get("main", {}).get("board", {})
@@ -681,9 +722,6 @@ class ChessBoardWidget(QWidget):
             outline = {}
         self._chrome_gap = max(0, int(layout_cfg.get("gap", 6)))
         self._chrome_min_stretch_size = max(1, int(layout_cfg.get("min_stretch_size", 40)))
-        self._drop_min_band_thickness = max(1, int(outline.get("min_band_thickness", 18)))
-        self._drop_min_rail_thickness = max(1, int(outline.get("min_rail_thickness", 26)))
-        self._drop_marker_size = max(1, int(outline.get("marker_size", 6)))
         self._drop_outline_color = self._cfg_rgb(outline.get("color"), (92, 176, 255))
         self._drop_outline_border_alpha = self._cfg_alpha(outline.get("border_alpha"), 210)
         self._drop_outline_fill_alpha = self._cfg_alpha(outline.get("fill_alpha"), 28)
@@ -725,9 +763,11 @@ class ChessBoardWidget(QWidget):
                 return default
         return default
 
-    def _widget_gap(self, widget_id: str) -> int:
+    def _widget_gap(self, widget_id: str, side: str = "left") -> int:
         board_config = self._board_config()
         if widget_id == "evaluation_bar":
+            if side in ("top", "bottom"):
+                return int(self.eval_bar_padding_horizontal)
             return int(self.eval_bar_padding_left)
         if widget_id == "material_widget":
             return int(self._material_padding_left(board_config.get("material_widget", {})))
@@ -736,8 +776,16 @@ class ChessBoardWidget(QWidget):
             if isinstance(tags_padding, list) and len(tags_padding) == 4:
                 return int(tags_padding[3])
             return 10
+        if widget_id in ("white_clock_widget", "black_clock_widget"):
+            widget = getattr(self, widget_id, None)
+            if widget is not None:
+                return int(widget.board_gap())
+            clock_padding = board_config.get("clock_widget", {}).get("padding", [])
+            if isinstance(clock_padding, list) and len(clock_padding) == 4:
+                return int(clock_padding[3])
+            return 0
         if widget_id == "castling_rights_widget":
-            pad = board_config.get("castling_rights_widget", {}).get("padding", [0, 0, 0, 10])
+            pad = board_config.get("castling_rights_widget", {}).get("padding", [0, 0, 0, 14])
             if isinstance(pad, list) and len(pad) == 4:
                 return int(pad[3])
             return 10
@@ -764,6 +812,10 @@ class ChessBoardWidget(QWidget):
         if widget_id == "castling_rights_widget" and getattr(self, "castling_rights_widget", None):
             widget = self.castling_rights_widget
             return int(widget.width() if vertical_side else widget.height())
+        if widget_id in ("white_clock_widget", "black_clock_widget"):
+            widget = getattr(self, widget_id, None)
+            if widget is not None:
+                return int(widget.preferred_cross_size(side))
         return int(self.indicator_size)
 
     def _widget_along_size(self, widget_id: str, side: str, max_along: Optional[int] = None) -> int:
@@ -778,6 +830,11 @@ class ChessBoardWidget(QWidget):
         if widget_id == "castling_rights_widget" and getattr(self, "castling_rights_widget", None):
             widget = self.castling_rights_widget
             return int(widget.height() if vertical_side else widget.width())
+        if widget_id in ("white_clock_widget", "black_clock_widget"):
+            widget = getattr(self, widget_id, None)
+            if widget is not None:
+                limit = int(max_along) if max_along is not None else 0
+                return int(widget.preferred_along_size(side, limit))
         return int(self.indicator_size)
 
     def _capped_game_tags_along_size(self, side: str, widget_ids: List[str], length: int, gap: int) -> int:
@@ -807,6 +864,10 @@ class ChessBoardWidget(QWidget):
             self.evaluation_bar.set_orientation("horizontal" if side in ("top", "bottom") else "vertical")
         if getattr(self, "game_tags_widget", None):
             self.game_tags_widget.set_attachment_side(str(layout["game_tags_widget"]["side"]))
+        for clock_id in ("white_clock_widget", "black_clock_widget"):
+            widget = getattr(self, clock_id, None)
+            if widget is not None:
+                widget.set_attachment_side(str(layout[clock_id]["side"]))
         if getattr(self, "material_widget", None):
             side = str(layout["material_widget"]["side"])
             if side in ("top", "bottom"):
@@ -824,9 +885,11 @@ class ChessBoardWidget(QWidget):
         for side, bucket in (("left", "left"), ("right", "right")):
             thickness = 0
             for widget_id in grouped.get(side, []):
+                if widget_id == "game_tags_widget" and self._game_tags_are_empty():
+                    continue
                 thickness = max(
                     thickness,
-                    self._widget_gap(widget_id) + self._widget_cross_size(widget_id, side),
+                    self._widget_gap(widget_id, side) + self._widget_cross_size(widget_id, side),
                 )
             if bucket == "left":
                 left = thickness
@@ -843,9 +906,11 @@ class ChessBoardWidget(QWidget):
         for side, widget_ids in grouped.items():
             thickness = 0
             for widget_id in widget_ids:
+                if widget_id == "game_tags_widget" and self._game_tags_are_empty():
+                    continue
                 thickness = max(
                     thickness,
-                    self._widget_gap(widget_id) + self._widget_cross_size(widget_id, side),
+                    self._widget_gap(widget_id, side) + self._widget_cross_size(widget_id, side),
                 )
             reserves[side] = thickness
         return reserves
@@ -882,7 +947,7 @@ class ChessBoardWidget(QWidget):
             start_items = []
             center_items = []
             end_items = []
-            defer_empty_tags = self._game_tags_are_empty() and "game_tags_widget" in widget_ids and len(widget_ids) > 1
+            defer_empty_tags = self._game_tags_are_empty() and "game_tags_widget" in widget_ids
             for widget_id in widget_ids:
                 if defer_empty_tags and widget_id == "game_tags_widget":
                     continue
@@ -955,7 +1020,7 @@ class ChessBoardWidget(QWidget):
         group_bottom: int,
         band: int,
     ) -> None:
-        gap = self._widget_gap(widget_id)
+        gap = self._widget_gap(widget_id, side)
         cross = self._widget_cross_size(widget_id, side)
         if side == "left":
             x = group_left - gap - cross
@@ -987,6 +1052,8 @@ class ChessBoardWidget(QWidget):
             "material_widget": self.material_widget,
             "game_tags_widget": getattr(self, "game_tags_widget", None),
             "castling_rights_widget": getattr(self, "castling_rights_widget", None),
+            "white_clock_widget": getattr(self, "white_clock_widget", None),
+            "black_clock_widget": getattr(self, "black_clock_widget", None),
         }.get(widget_id)
         if widget is None:
             return
@@ -1017,15 +1084,8 @@ class ChessBoardWidget(QWidget):
         group_bottom: int,
         band: int,
     ) -> None:
-        """Place an empty tags widget without shifting the other widgets on its side."""
+        """Place an empty tags hit target without reserving board space."""
         tags = self.game_tags_widget
-        size = int(tags.minimum_content_extent())
-        if align == "end":
-            desired = max(0, length - size)
-        elif align == "center":
-            desired = max(0, (length - size) // 2)
-        else:
-            desired = 0
         occupied = []
         vertical = side in ("left", "right")
         for widget_id, slot in self._chrome_slots.items():
@@ -1036,18 +1096,80 @@ class ChessBoardWidget(QWidget):
                 occupied.append((rect.top() - origin, rect.bottom() - origin))
             else:
                 occupied.append((rect.left() - origin, rect.right() - origin))
-        offset = self._free_along_offset(desired, size, length, gap, occupied)
-        self._place_chrome_widget(
-            "game_tags_widget",
-            side,
-            origin + offset,
-            size,
-            group_left,
-            group_top,
-            group_right,
-            group_bottom,
-            band,
+        preferred = min(
+            max(1, int(length)),
+            max(int(tags.minimum_content_extent()), int(tags.context_menu_padding())),
         )
+        minimum = min(preferred, max(1, int(tags.minimum_content_extent())))
+        size = preferred
+        offset = 0
+        while size >= minimum:
+            if align == "end":
+                desired = max(0, length - size)
+            elif align == "center":
+                desired = max(0, (length - size) // 2)
+            else:
+                desired = 0
+            candidate = self._free_along_offset(desired, size, length, gap, occupied)
+            fits = candidate >= 0 and candidate + size <= length
+            if fits:
+                for start, end in occupied:
+                    if candidate < end + gap and candidate + size + gap > start:
+                        fits = False
+                        break
+            if fits:
+                offset = candidate
+                break
+            size -= 1
+        else:
+            size = minimum
+            if align == "end":
+                desired = max(0, length - size)
+            elif align == "center":
+                desired = max(0, (length - size) // 2)
+            else:
+                desired = 0
+            offset = self._free_along_offset(desired, size, length, gap, occupied)
+        along = origin + offset
+        band = int(self._chrome_side_reserves()[side])
+        if band > 0:
+            board_gap = self._widget_gap("game_tags_widget", side)
+            cross = max(1, band - board_gap)
+        elif side == "left":
+            board_gap = 0
+            cross = max(1, group_left)
+        elif side == "right":
+            board_gap = 0
+            cross = max(1, self.width() - group_right)
+        elif side == "top":
+            board_gap = 0
+            cross = max(1, group_top)
+        else:
+            board_gap = 0
+            cross = max(1, self.height() - group_bottom)
+
+        if side == "left":
+            x = group_left - board_gap - cross
+            y = along
+            w, h = cross, size
+        elif side == "right":
+            x = group_right + board_gap
+            y = along
+            w, h = cross, size
+        elif side == "top":
+            x = along
+            y = group_top - board_gap - cross
+            w, h = size, cross
+        else:
+            x = along
+            y = group_bottom + board_gap
+            w, h = size, cross
+
+        tags.setMinimumSize(0, 0)
+        tags.setMaximumSize(16777215, 16777215)
+        tags.setGeometry(int(x), int(y), int(max(1, w)), int(max(1, h)))
+        tags.raise_()
+        self._chrome_slots["game_tags_widget"] = (side, QRect(tags.geometry()))
 
     def _free_along_offset(
         self,
@@ -1094,7 +1216,7 @@ class ChessBoardWidget(QWidget):
     def _fit_game_tags_cross_size(self) -> None:
         """Grow the top/bottom tags band if the placed width wraps onto extra rows."""
         tags = getattr(self, "game_tags_widget", None)
-        if tags is None or not tags.isVisible():
+        if tags is None or not tags.isVisible() or self._game_tags_are_empty():
             self._game_tags_cross_override = None
             return
         side = str(normalize_layout(self._widget_layout)["game_tags_widget"]["side"])
@@ -1128,6 +1250,8 @@ class ChessBoardWidget(QWidget):
             "material_widget",
             "game_tags_widget",
             "castling_rights_widget",
+            "white_clock_widget",
+            "black_clock_widget",
         ):
             widget = getattr(self, attr, None)
             if widget is not None:
@@ -1145,6 +1269,8 @@ class ChessBoardWidget(QWidget):
             getattr(self, "material_widget", None): "material_widget",
             getattr(self, "game_tags_widget", None): "game_tags_widget",
             getattr(self, "castling_rights_widget", None): "castling_rights_widget",
+            getattr(self, "white_clock_widget", None): "white_clock_widget",
+            getattr(self, "black_clock_widget", None): "black_clock_widget",
         }
         if obj in mapping:
             return mapping[obj]
@@ -1468,175 +1594,36 @@ class ChessBoardWidget(QWidget):
             return
         tags._on_context_menu_requested(tags.mapFromGlobal(global_pos))
 
-    def _chrome_align_band_rect(self, side: str, align: str, band: QRect) -> QRect:
-        if side in ("left", "right"):
-            span = max(1, band.height())
-            first = band.top() + span // 3
-            second = band.top() + (2 * span) // 3
-            if align == "end":
-                return QRect(band.left(), second, band.width(), band.bottom() - second + 1)
-            if align == "center":
-                return QRect(band.left(), first, band.width(), max(1, second - first))
-            return QRect(band.left(), band.top(), band.width(), max(1, first - band.top()))
-        span = max(1, band.width())
-        first = band.left() + span // 3
-        second = band.left() + (2 * span) // 3
-        if align == "end":
-            return QRect(second, band.top(), band.right() - second + 1, band.height())
-        if align == "center":
-            return QRect(first, band.top(), max(1, second - first), band.height())
-        return QRect(band.left(), band.top(), max(1, first - band.left()), band.height())
-
-    def _chrome_drop_band_rect(self, side: str) -> QRect:
-        group_left, group_top, group_right, group_bottom = self._board_group_edges()
-        thickness = max(int(self._chrome_side_reserves().get(side, 0)), self._drop_min_band_thickness)
-        if side == "left":
-            return QRect(group_left - thickness, group_top, thickness, group_bottom - group_top)
-        if side == "right":
-            return QRect(group_right, group_top, thickness, group_bottom - group_top)
-        if side == "top":
-            return QRect(group_left, group_top - thickness, group_right - group_left, thickness)
-        return QRect(group_left, group_bottom, group_right - group_left, thickness)
-
-    def _chrome_drop_along_center(self, side: str, align: str, index: int) -> int:
-        """Along-axis center used to place the drop outline."""
-        band = self._chrome_drop_band_rect(side)
-        remaining = [
-            widget_id
-            for widget_id in widgets_on_side(self._widget_layout, side, align)
-            if widget_id != self._chrome_drag_widget_id
-        ]
-        vertical = side in ("left", "right")
-        marker = self._drop_marker_size
-        if not remaining:
-            zone = self._chrome_align_band_rect(side, align, band)
-            return zone.center().y() if vertical else zone.center().x()
-
-        def _slot_edge(widget_id: str, *, after: bool) -> int:
-            slot = self._chrome_slots.get(widget_id)
-            if slot is None:
-                return band.center().y() if vertical else band.center().x()
-            rect = slot[1]
-            if vertical:
-                return rect.bottom() + 3 if after else rect.top() - 3
-            return rect.right() + 3 if after else rect.left() - 3
-
-        if index <= 0:
-            along = _slot_edge(remaining[0], after=False)
-        elif index >= len(remaining):
-            along = _slot_edge(remaining[-1], after=True)
-        else:
-            before = _slot_edge(remaining[index - 1], after=True)
-            after = _slot_edge(remaining[index], after=False)
-            along = (before + after) // 2
-
-        if vertical:
-            top = max(band.top(), min(along - marker // 2, band.bottom() - marker))
-            return top + marker // 2
-        left = max(band.left(), min(along - marker // 2, band.right() - marker))
-        return left + marker // 2
-
-    def _chrome_drop_rail_rect(self, side: str) -> QRect:
-        """Widen a thin side so the drop outline stays visible."""
-        band = self._chrome_drop_band_rect(side)
-        min_thickness = self._drop_min_rail_thickness
-        if side in ("left", "right"):
-            width = max(band.width(), min_thickness)
-            if side == "left":
-                right = band.right()
-                left = max(1, right - width + 1)
-                if right - left + 1 < width:
-                    right = min(self.width() - 2, left + width - 1)
-                return QRect(left, band.top(), max(1, right - left + 1), band.height())
-            left = band.left()
-            right = min(self.width() - 2, left + width - 1)
-            if right - left + 1 < width:
-                left = max(1, right - width + 1)
-            return QRect(left, band.top(), max(1, right - left + 1), band.height())
-        height = max(band.height(), min_thickness)
-        if side == "top":
-            bottom = band.bottom()
-            top = max(1, bottom - height + 1)
-            if bottom - top + 1 < height:
-                bottom = min(self.height() - 2, top + height - 1)
-            return QRect(band.left(), top, band.width(), max(1, bottom - top + 1))
-        top = band.top()
-        bottom = min(self.height() - 2, top + height - 1)
-        if bottom - top + 1 < height:
-            top = max(1, bottom - height + 1)
-        return QRect(band.left(), top, band.width(), max(1, bottom - top + 1))
-
     def _chrome_drop_preview_rect(self) -> Optional[QRect]:
-        """Approximate landing footprint for the widget being dragged."""
+        """Landing footprint the dragged widget will occupy after the drop."""
+        if self._chrome_preview_measuring:
+            return None
         widget_id = self._chrome_drag_widget_id
         side = self._chrome_drop_side
         align = self._chrome_drop_align
         index = self._chrome_drop_index
         if not widget_id or side is None or align is None or index is None:
             return None
-        band = self._chrome_drop_rail_rect(side)
-        zone = self._chrome_align_band_rect(side, align, band)
-        along_center = self._chrome_drop_along_center(side, align, index)
-        vertical = side in ("left", "right")
-        width, height = self._chrome_drop_preview_size(widget_id, side, zone)
-        if width <= 0 or height <= 0:
-            return None
-        if vertical:
-            width = min(width, max(8, band.width() - 6))
-            height = min(height, max(12, band.height() - 8))
-            x = band.center().x() - width // 2
-            y = along_center - height // 2
-            y = max(band.top() + 3, min(y, band.bottom() - height - 1))
-        else:
-            width = min(width, max(12, band.width() - 8))
-            height = min(height, max(12, self.height() - 8))
-            _group_left, group_top, _group_right, group_bottom = self._board_group_edges()
-            if side == "top":
-                y = 2
-            else:
-                y = min(group_bottom, self.height() - height - 2)
-            x = along_center - width // 2
-            x = max(band.left() + 3, min(x, band.right() - width - 1))
-        x = max(2, min(int(x), self.width() - int(width) - 2))
-        y = max(2, min(int(y), self.height() - int(height) - 2))
-        return QRect(int(x), int(y), int(width), int(height))
 
-    def _chrome_drop_preview_size(self, widget_id: str, side: str, zone: QRect) -> Tuple[int, int]:
-        """Return the footprint the dragged widget will use on ``side``."""
-        vertical = side in ("left", "right")
-        if widget_id == "turn_indicator":
-            size = int(self.indicator_size)
-            return size, size
-        if widget_id == "evaluation_bar" and self.evaluation_bar:
-            thickness = int(self.evaluation_bar.bar_width)
-            length = max(int(self.evaluation_bar.width()), int(self.evaluation_bar.height()))
-            min_length = self._chrome_min_stretch_size
-            if vertical:
-                return thickness, max(min_length, min(length, zone.height() - 8))
-            return max(min_length, min(length, zone.width() - 8)), thickness
-        if widget_id == "material_widget" and self.material_widget:
-            material = self.material_widget
-            if vertical:
-                return int(material._vertical_width), int(material._vertical_height)
-            group_left, _group_top, group_right, _group_bottom = self._board_group_edges()
-            saved_along = material._available_along
-            saved_columns = material._horizontal_columns
-            material._available_along = max(1, group_right - group_left)
-            try:
-                return material._horizontal_size()
-            finally:
-                material._available_along = saved_along
-                material._horizontal_columns = saved_columns
-        if widget_id == "game_tags_widget" and getattr(self, "game_tags_widget", None):
-            tags = self.game_tags_widget
-            if vertical:
-                return int(tags.widget_width), int(tags.preferred_along_size(side, max(1, zone.height())))
-            width = int(tags.preferred_along_size(side, max(1, zone.width())))
-            return width, int(tags.preferred_cross_size(side, max(1, width)))
-        if widget_id == "castling_rights_widget" and getattr(self, "castling_rights_widget", None):
-            widget = self.castling_rights_widget
-            return max(8, int(widget.width())), max(8, int(widget.height()))
-        return 0, 0
+        saved_layout = self._widget_layout
+        saved_material_limit = self._material_along_limit
+        saved_tags_override = self._game_tags_cross_override
+        self._chrome_preview_measuring = True
+        try:
+            self._widget_layout = place_widget(saved_layout, widget_id, side, int(index), align)
+            self._invalidate_cache()
+            self._apply_chrome_layout()
+            slot = self._chrome_slots.get(widget_id)
+            if slot is None:
+                return None
+            return QRect(slot[1])
+        finally:
+            self._widget_layout = saved_layout
+            self._material_along_limit = saved_material_limit
+            self._game_tags_cross_override = saved_tags_override
+            self._invalidate_cache()
+            self._apply_chrome_layout()
+            self._chrome_preview_measuring = False
 
     def _paint_chrome_drop_indicator(self, painter: QPainter) -> None:
         if not self._chrome_dragging or not self._chrome_drag_widget_id:
@@ -2753,6 +2740,10 @@ class ChessBoardWidget(QWidget):
         model.material_widget_visibility_changed.connect(self._on_material_widget_visibility_changed)
         if hasattr(model, "game_tags_widget_visibility_changed"):
             model.game_tags_widget_visibility_changed.connect(self._on_game_tags_widget_visibility_changed)
+        if hasattr(model, "white_clock_widget_visibility_changed"):
+            model.white_clock_widget_visibility_changed.connect(self._on_white_clock_widget_visibility_changed)
+        if hasattr(model, "black_clock_widget_visibility_changed"):
+            model.black_clock_widget_visibility_changed.connect(self._on_black_clock_widget_visibility_changed)
         if hasattr(model, "castling_rights_widget_visibility_changed"):
             model.castling_rights_widget_visibility_changed.connect(self._on_castling_rights_widget_visibility_changed)
         if hasattr(model, "widget_layout_changed"):
@@ -2794,6 +2785,7 @@ class ChessBoardWidget(QWidget):
         # Update game tags widget visibility if model has it
         if hasattr(model, "show_game_tags_widget"):
             self.set_game_tags_widget_visible(model.show_game_tags_widget)
+        self._refresh_clock_widgets()
 
         # Update castling rights widget visibility if model has it
         if hasattr(model, "show_castling_rights_widget"):
@@ -2835,6 +2827,7 @@ class ChessBoardWidget(QWidget):
         )
 
         self._load_position_from_model()
+        self._refresh_clock_widgets()
         self._apply_chrome_layout()
 
         self._prev_full_fen = new_board.fen()
@@ -3725,6 +3718,86 @@ class ChessBoardWidget(QWidget):
         self.game_tags_widget.setVisible(bool(visible))
         self._reflow_chrome()
 
+    def _on_white_clock_widget_visibility_changed(self, show: bool) -> None:
+        self._refresh_clock_widgets()
+
+    def _on_black_clock_widget_visibility_changed(self, show: bool) -> None:
+        self._refresh_clock_widgets()
+
+    def _on_clock_source_changed(self, *_args) -> None:
+        self._refresh_clock_widgets()
+
+    def _clock_user_visible(self, widget_id: str) -> bool:
+        model = self._board_model
+        if model is None:
+            return False
+        if widget_id == "white_clock_widget":
+            return bool(getattr(model, "show_white_clock_widget", False))
+        return bool(getattr(model, "show_black_clock_widget", False))
+
+    def _refresh_clock_widgets(self) -> None:
+        """Update clock readings and hide both widgets when the game has no clock data."""
+        white = getattr(self, "white_clock_widget", None)
+        black = getattr(self, "black_clock_widget", None)
+        if white is None or black is None:
+            return
+
+        game = self._game_model.active_game if self._game_model is not None else None
+        pgn = (getattr(game, "pgn", None) or "") if game is not None else ""
+        if pgn != self._clock_pgn:
+            self._clock_pgn = pgn
+            self._clock_parsed_game = chess.pgn.read_game(io.StringIO(pgn)) if pgn.strip() else None
+            self._clock_game_data = (
+                parse_game_clocks_from_game(self._clock_parsed_game)
+                if self._clock_parsed_game is not None
+                else None
+            )
+
+        has_data = bool(self._clock_game_data is not None and self._clock_game_data.has_clock_data())
+        path = self._game_model.get_active_path() if self._game_model is not None else ()
+        snapshot = None
+        if has_data and self._clock_parsed_game is not None:
+            snapshot = clock_snapshot_at_path(self._clock_parsed_game, path)
+        self._clock_snapshot = snapshot
+
+        show_clk = bool(has_data and self._clock_game_data.shows_remaining())
+        show_emt = bool(has_data and self._clock_game_data.shows_elapsed())
+        before = (
+            white.isVisible(),
+            black.isVisible(),
+            white.size(),
+            black.size(),
+        )
+        if snapshot is None:
+            white.set_reading(clk_seconds=None, emt_seconds=None, show_clk=True, show_emt=False, active=False)
+            black.set_reading(clk_seconds=None, emt_seconds=None, show_clk=True, show_emt=False, active=False)
+        else:
+            white.set_reading(
+                clk_seconds=snapshot.white_clk,
+                emt_seconds=snapshot.white_emt,
+                show_clk=show_clk,
+                show_emt=show_emt,
+                active=bool(snapshot.white_to_move),
+            )
+            black.set_reading(
+                clk_seconds=snapshot.black_clk,
+                emt_seconds=snapshot.black_emt,
+                show_clk=show_clk,
+                show_emt=show_emt,
+                active=not bool(snapshot.white_to_move),
+            )
+
+        white.setVisible(has_data and self._clock_user_visible("white_clock_widget"))
+        black.setVisible(has_data and self._clock_user_visible("black_clock_widget"))
+        after = (
+            white.isVisible(),
+            black.isVisible(),
+            white.size(),
+            black.size(),
+        )
+        if before != after:
+            self._reflow_chrome()
+
     def _draw_turn_indicator(self, painter: QPainter) -> None:
         """Draw the turn indicator at the chrome slot assigned by the layout."""
         if self._turn_indicator_rect is None:
@@ -3855,6 +3928,14 @@ class ChessBoardWidget(QWidget):
                 )
             except TypeError:
                 pass
+            for signal_name in ("active_path_changed", "active_game_changed", "metadata_updated"):
+                signal = getattr(self._game_model, signal_name, None)
+                if signal is None:
+                    continue
+                try:
+                    signal.disconnect(self._on_clock_source_changed)
+                except TypeError:
+                    pass
 
         self._game_model = game_model
         if game_model is not None:
@@ -3864,7 +3945,11 @@ class ChessBoardWidget(QWidget):
             game_model.active_game_changed.connect(
                 self._on_active_game_for_variation_appearance
             )
+            game_model.active_path_changed.connect(self._on_clock_source_changed)
+            game_model.active_game_changed.connect(self._on_clock_source_changed)
+            game_model.metadata_updated.connect(self._on_clock_source_changed)
         self._sync_variation_appearance()
+        self._refresh_clock_widgets()
 
     def _annotations_for_active_path(self) -> list:
         """Return annotations for the active variation path (empty if unavailable)."""

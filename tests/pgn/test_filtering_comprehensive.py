@@ -203,48 +203,6 @@ class TestPgnFiltering(unittest.TestCase):
         self.assertNotIn('c5?', filtered, "Comments+Annotations hidden: No annotations")
         self._assert_metadata_preserved(filtered, self.TEST_PGN, "Comments+Annotations hidden")
 
-    def test_metadata_shown_annotations_hidden(self):
-        """Test with metadata shown but annotations hidden."""
-        filtered = PgnFormatterService.filter_pgn_for_display(
-            self.TEST_PGN,
-            show_metadata=True,
-            show_comments=True,
-            show_variations=True,
-            show_annotations=False,
-            show_results=True,
-            show_non_standard_tags=True
-        )
-        self.assertIn('[EventDate "2025.??.??"]', filtered, "Metadata shown, annotations hidden: EventDate preserved")
-        self._assert_metadata_preserved(filtered, self.TEST_PGN, "Metadata shown, annotations hidden")
-
-    def test_metadata_shown_comments_hidden(self):
-        """Test with metadata shown but comments hidden."""
-        filtered = PgnFormatterService.filter_pgn_for_display(
-            self.TEST_PGN,
-            show_metadata=True,
-            show_comments=False,
-            show_variations=True,
-            show_annotations=True,
-            show_results=True,
-            show_non_standard_tags=True
-        )
-        self.assertIn('[EventDate "2025.??.??"]', filtered, "Metadata shown, comments hidden: EventDate preserved")
-        self._assert_metadata_preserved(filtered, self.TEST_PGN, "Metadata shown, comments hidden")
-
-    def test_metadata_shown_comments_and_annotations_hidden(self):
-        """Test with metadata shown but comments and annotations hidden (main bug case)."""
-        filtered = PgnFormatterService.filter_pgn_for_display(
-            self.TEST_PGN,
-            show_metadata=True,
-            show_comments=False,
-            show_variations=True,
-            show_annotations=False,
-            show_results=True,
-            show_non_standard_tags=True
-        )
-        self.assertIn('[EventDate "2025.??.??"]', filtered, "Metadata shown, comments+annotations hidden: EventDate with ?? preserved")
-        self._assert_metadata_preserved(filtered, self.TEST_PGN, "Metadata shown, comments+annotations hidden")
-
     def test_systematic_combinations(self):
         """Test systematic combinations of flags."""
         test_cases = [

@@ -1175,6 +1175,22 @@ class AppController:
         status = "Game tags shown" if show_widget else "Game tags hidden"
         self.set_status(status)
 
+    def toggle_white_clock_widget_visibility(self) -> None:
+        """Toggle the visibility of the white clock widget."""
+        self.board_controller.toggle_white_clock_widget_visibility()
+        show_widget = self.board_controller.get_board_model().show_white_clock_widget
+        self._update_board_visibility_setting("show_white_clock_widget", show_widget)
+        status = "White clock shown" if show_widget else "White clock hidden"
+        self.set_status(status)
+
+    def toggle_black_clock_widget_visibility(self) -> None:
+        """Toggle the visibility of the black clock widget."""
+        self.board_controller.toggle_black_clock_widget_visibility()
+        show_widget = self.board_controller.get_board_model().show_black_clock_widget
+        self._update_board_visibility_setting("show_black_clock_widget", show_widget)
+        status = "Black clock shown" if show_widget else "Black clock hidden"
+        self.set_status(status)
+
     def toggle_castling_rights_widget_visibility(self) -> None:
         """Toggle the visibility of the castling rights widget."""
         self.board_controller.toggle_castling_rights_widget_visibility()

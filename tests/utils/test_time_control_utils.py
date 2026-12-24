@@ -89,5 +89,19 @@ class TestGetTcType(unittest.TestCase):
         self.assertEqual(time_control_utils.get_tc_type("3600", cfg), "Classical")
 
 
+class TestParseSimpleIncrementTimeControl(unittest.TestCase):
+    def test_accepts_sudden_death_and_increment(self) -> None:
+        sudden = time_control_utils.parse_simple_increment_time_control("300")
+        increment = time_control_utils.parse_simple_increment_time_control("300+2")
+        self.assertEqual(sudden.base_seconds, 300)
+        self.assertEqual(sudden.increment_seconds, 0)
+        self.assertEqual(increment.base_seconds, 300)
+        self.assertEqual(increment.increment_seconds, 2)
+
+    def test_rejects_other_time_control_forms(self) -> None:
+        for value in ("", "?", "-", "Blitz", "40/7200", "40/7200+30", "*180", "300+"):
+            self.assertIsNone(time_control_utils.parse_simple_increment_time_control(value))
+
+
 if __name__ == "__main__":
     unittest.main()

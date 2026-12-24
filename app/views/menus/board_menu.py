@@ -75,6 +75,18 @@ def setup_board_menu(mw, menu_bar: QMenuBar) -> None:
     mw.game_tags_widget_action.triggered.connect(mw.controller.toggle_game_tags_widget_visibility)
     board_menu.addAction(mw.game_tags_widget_action)
 
+    mw.white_clock_widget_action = QAction("Show White Clock", mw)
+    mw.white_clock_widget_action.setShortcut(QKeySequence("Alt+W"))
+    mw.white_clock_widget_action.setCheckable(True)
+    mw.white_clock_widget_action.triggered.connect(mw.controller.toggle_white_clock_widget_visibility)
+    board_menu.addAction(mw.white_clock_widget_action)
+
+    mw.black_clock_widget_action = QAction("Show Black Clock", mw)
+    mw.black_clock_widget_action.setShortcut(QKeySequence("Alt+K"))
+    mw.black_clock_widget_action.setCheckable(True)
+    mw.black_clock_widget_action.triggered.connect(mw.controller.toggle_black_clock_widget_visibility)
+    board_menu.addAction(mw.black_clock_widget_action)
+
     board_menu.addSeparator()
 
     mw.evaluation_bar_action = QAction("Show Evaluation Bar", mw)
@@ -199,6 +211,12 @@ def setup_board_menu(mw, menu_bar: QMenuBar) -> None:
     board_model.game_tags_widget_visibility_changed.connect(
         mw._on_game_tags_widget_visibility_changed
     )
+    board_model.white_clock_widget_visibility_changed.connect(
+        mw._on_white_clock_widget_visibility_changed
+    )
+    board_model.black_clock_widget_visibility_changed.connect(
+        mw._on_black_clock_widget_visibility_changed
+    )
 
     mw._update_rotate_action_state(board_model.is_flipped)
     mw._update_coordinates_action_state(board_model.show_coordinates)
@@ -214,6 +232,8 @@ def setup_board_menu(mw, menu_bar: QMenuBar) -> None:
     mw._update_evaluation_bar_action_state(board_model.show_evaluation_bar)
     mw._update_material_widget_action_state(board_model.show_material_widget)
     mw._update_game_tags_widget_action_state(board_model.show_game_tags_widget)
+    mw._update_white_clock_widget_action_state(board_model.show_white_clock_widget)
+    mw._update_black_clock_widget_action_state(board_model.show_black_clock_widget)
 
     positional_heatmap_model = mw.controller.get_positional_heatmap_controller().get_model()
     positional_heatmap_model.visibility_changed.connect(mw._on_positional_heatmap_visibility_changed)
@@ -240,9 +260,9 @@ def setup_board_menu(mw, menu_bar: QMenuBar) -> None:
     game_info_center_menu.addAction(mw.game_info_center_over_board_action)
     mw.game_info_center_mode_group.addAction(mw.game_info_center_over_board_action)
 
-    gic_mode = board_visibility.get("game_info_center_mode", "center_in_view")
+    gic_mode = board_visibility.get("game_info_center_mode", "center_over_board")
     if gic_mode not in ("center_in_view", "center_over_board"):
-        gic_mode = "center_in_view"
+        gic_mode = "center_over_board"
     mw.game_info_center_in_view_action.setChecked(gic_mode == "center_in_view")
     mw.game_info_center_over_board_action.setChecked(gic_mode == "center_over_board")
 

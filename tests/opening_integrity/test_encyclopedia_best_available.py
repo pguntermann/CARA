@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unittest
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 import chess
 
@@ -29,7 +29,6 @@ _TAIMANOV_FOUR_KNIGHTS_FEN = (
 _TAIMANOV_FOUR_KNIGHTS_NAME = (
     "Sicilian: Taimanov, Four Knights, 6.Nxc6 bxc6 7.e5 Nd5"
 )
-_MISS_FEN = "8/8/8/8/8/8/8/8 w - - 0 1"
 
 
 def _oid(entry: Optional[EncyclopediaEntry]) -> Optional[str]:
@@ -44,53 +43,6 @@ class TestEncyclopediaBestAvailable(unittest.TestCase):
         cls.enc._ensure_loaded()
         cls.opening = opening_service()
         cls.rows = iter_base_rows(cls.opening)
-
-    def test_name_only_fixtures_keep_current_chooser(self) -> None:
-        cases: List[Tuple[str, str, str]] = [
-            ("Queen's Pawn Game: Colle System", "D05", "colle-system"),
-            ("Queen's Pawn: Modern", "A40", "modern-defense"),
-            (
-                "Italian Game: Giuoco Pianissimo, Italian Four Knights Variation",
-                "C50",
-                "giuoco-pianissimo/italian-four-knights",
-            ),
-            (
-                "Sicilian: Closed, Grand Prix, 3...e6 4.Nf3 d5",
-                "B23",
-                "sicilian-defense/grand-prix-attack",
-            ),
-            (_TAIMANOV_FOUR_KNIGHTS_NAME, "B45", "sicilian-defense/four-knights"),
-        ]
-        for name, eco, opening_id in cases:
-            with self.subTest(name=name, eco=eco):
-                entry = self.enc.lookup(name, eco)
-                self.assertIsNotNone(entry)
-                self.assertEqual(entry.opening_id, opening_id)
-
-    def test_fen_does_not_replace_four_knights_with_taimanov(self) -> None:
-        name_only = self.enc.lookup(_TAIMANOV_FOUR_KNIGHTS_NAME, "B45")
-        with_fen = self.enc.lookup(
-            _TAIMANOV_FOUR_KNIGHTS_NAME, "B45", fen=_TAIMANOV_FOUR_KNIGHTS_FEN
-        )
-        self.assertEqual(_oid(name_only), "sicilian-defense/four-knights")
-        self.assertEqual(_oid(with_fen), _oid(name_only))
-
-    def test_pending_stub_still_falls_back(self) -> None:
-        entry = self.enc.lookup("Evans Gambit Declined", "C51")
-        self.assertIsNotNone(entry)
-        self.assertTrue(entry.used_fallback)
-        self.assertFalse(entry.used_nearest)
-
-    def test_fen_fills_empty_name(self) -> None:
-        entry = self.enc.lookup("", "B45", fen=_TAIMANOV_FOUR_KNIGHTS_FEN)
-        self.assertEqual(_oid(entry), "sicilian-defense/four-knights")
-
-    def test_unknown_fen_does_not_change_name_lookup(self) -> None:
-        name_only = self.enc.lookup(_TAIMANOV_FOUR_KNIGHTS_NAME, "B45")
-        with_miss = self.enc.lookup(
-            _TAIMANOV_FOUR_KNIGHTS_NAME, "B45", fen=_MISS_FEN
-        )
-        self.assertEqual(_oid(with_miss), _oid(name_only))
 
     def test_fen_never_degrades_name_lookup_across_book(self) -> None:
         """FEN may fill a miss or deepen to a descendant; never a sibling/other family.

@@ -116,6 +116,14 @@ class BoardController:
         """Toggle the visibility of game tags widget."""
         self.board_model.toggle_game_tags_widget_visibility()
 
+    def toggle_white_clock_widget_visibility(self) -> None:
+        """Toggle the visibility of the white clock widget."""
+        self.board_model.toggle_white_clock_widget_visibility()
+
+    def toggle_black_clock_widget_visibility(self) -> None:
+        """Toggle the visibility of the black clock widget."""
+        self.board_model.toggle_black_clock_widget_visibility()
+
     def toggle_castling_rights_widget_visibility(self) -> None:
         """Toggle the visibility of castling rights widget."""
         self.board_model.toggle_castling_rights_widget_visibility()

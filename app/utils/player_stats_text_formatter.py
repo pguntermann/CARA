@@ -1,7 +1,7 @@
 """Text formatter for player statistics view."""
 
 import math
-from typing import Dict, List, Optional, Tuple, TYPE_CHECKING
+from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from app.services.player_stats_service import AggregatedPlayerStats
@@ -61,6 +61,7 @@ class PlayerStatsTextFormatter:
         opening_tree_summary_lines: Optional[List[str]] = None,
         section_visibility: Optional[Dict[str, bool]] = None,
         repeated_position_patterns: Optional[List["ErrorPattern"]] = None,
+        clock_time_config: Dict[str, Any],
     ) -> str:
         """Format the full player statistics as text.
         
@@ -93,6 +94,17 @@ class PlayerStatsTextFormatter:
             progress_lines = PlayerStatsTextFormatter._format_accuracy_over_progress(stats)
             if progress_lines:
                 lines.extend(progress_lines)
+                lines.append("")
+        clock_stats = getattr(stats, "clock_stats", None)
+        if clock_stats is not None and clock_stats.games_with_clock > 0:
+            if show("clock_habits", vis):
+                lines.extend(PlayerStatsTextFormatter._format_clock_habits(clock_stats, clock_time_config))
+                lines.append("")
+            if show("time_pressure", vis) and clock_stats.pressure_bands:
+                lines.extend(PlayerStatsTextFormatter._format_time_pressure(clock_stats, clock_time_config))
+                lines.append("")
+            if show("accuracy_vs_clock", vis) and clock_stats.accuracy_by_remaining:
+                lines.extend(PlayerStatsTextFormatter._format_accuracy_over_clock(clock_stats))
                 lines.append("")
         if show("accuracy_progression", vis):
             time_lines = PlayerStatsTextFormatter._format_accuracy_over_time(stats)
@@ -160,6 +172,7 @@ class PlayerStatsTextFormatter:
         player_name: str,
         *,
         top_games_summary: Optional[Tuple[int, Optional[float], Optional[float], int, Optional[float], Optional[float]]] = None,
+        clock_time_config: Dict[str, Any],
     ) -> str:
         """Format a specific section as text.
         
@@ -187,6 +200,21 @@ class PlayerStatsTextFormatter:
         elif section_name == "Avg. Accuracy over game duration":
             section_lines = PlayerStatsTextFormatter._format_accuracy_over_progress(stats)
             if section_lines:
+                lines.extend(section_lines[3:])
+        elif section_name == "Clock habits":
+            clock_stats = getattr(stats, "clock_stats", None)
+            if clock_stats is not None:
+                section_lines = PlayerStatsTextFormatter._format_clock_habits(clock_stats, clock_time_config)
+                lines.extend(section_lines[3:])
+        elif section_name == "Accuracy under time pressure":
+            clock_stats = getattr(stats, "clock_stats", None)
+            if clock_stats is not None:
+                section_lines = PlayerStatsTextFormatter._format_time_pressure(clock_stats, clock_time_config)
+                lines.extend(section_lines[3:])
+        elif section_name == "Accuracy over remaining clock":
+            clock_stats = getattr(stats, "clock_stats", None)
+            if clock_stats is not None:
+                section_lines = PlayerStatsTextFormatter._format_accuracy_over_clock(clock_stats)
                 lines.extend(section_lines[3:])
         elif section_name == "Accuracy progression":
             section_lines = PlayerStatsTextFormatter._format_accuracy_over_time(stats)
@@ -288,6 +316,12 @@ class PlayerStatsTextFormatter:
             lines.append(f"Blunder Rate: {blunder_rate:.1f}% (Min: {min_blunder:.1f}%, Max: {max_blunder:.1f}%)")
         else:
             lines.append(f"Blunder Rate: {blunder_rate:.1f}%")
+
+        clock_stats = getattr(stats, "clock_stats", None)
+        if clock_stats is not None and clock_stats.games_with_clock > 0:
+            lines.append(f"Games with clock data: {clock_stats.games_with_clock}")
+            if clock_stats.critical_accuracy is not None:
+                lines.append(f"Accuracy at critical clock: {clock_stats.critical_accuracy:.1f}%")
         
         return lines
 
@@ -399,6 +433,59 @@ class PlayerStatsTextFormatter:
             if not all(v is None for v in opp_sampled):
                 opp_cells = [(f"{v:.1f}%" if v is not None else "n/a") for v in opp_sampled]
                 lines.append("Opponents (avg):".ljust(label_width) + "\t" + "\t".join(opp_cells))
+        return lines
+
+    @staticmethod
+    def _format_clock_habits(clock_stats: Any, clock_time_config: Dict[str, Any]) -> List[str]:
+        from app.services.clock_time_service import format_clock_time
+
+        lines: List[str] = []
+        PlayerStatsTextFormatter._add_section_header(lines, "Clock habits")
+        missing = str(clock_time_config["missing_value"])
+        lines.append(f"Median move time: {format_clock_time(clock_stats.median_move_seconds, clock_time_config)}")
+        fast = clock_stats.fast_move_share
+        lines.append(f"Fast moves: {missing if fast is None else f'{fast:.1f}%'}")
+        long_share = clock_stats.long_think_share
+        lines.append(f"Long thinks: {missing if long_share is None else f'{long_share:.1f}%'}")
+        lines.append("")
+        lines.append("Time use by phase")
+        lines.append("\tPlayer\tOpponents")
+        for phase_id, phase_label in (
+            ("opening", "Opening"),
+            ("middlegame", "Middlegame"),
+            ("endgame", "Endgame"),
+        ):
+            player_time = format_clock_time(clock_stats.phase_move_seconds[phase_id], clock_time_config)
+            opponent_time = format_clock_time(clock_stats.opponent_phase_move_seconds[phase_id], clock_time_config)
+            lines.append(f"{phase_label}\t{player_time}\t{opponent_time}")
+        for tc_label, accuracy, games in clock_stats.accuracy_by_time_control:
+            lines.append(f"{tc_label}: {accuracy:.1f}% ({games})")
+        return lines
+
+    @staticmethod
+    def _format_time_pressure(clock_stats: Any, clock_time_config: Dict[str, Any]) -> List[str]:
+        lines: List[str] = []
+        PlayerStatsTextFormatter._add_section_header(lines, "Accuracy under time pressure")
+        missing = str(clock_time_config["missing_value"])
+        for band in clock_stats.pressure_bands:
+            accuracy = missing if band.accuracy is None else f"{band.accuracy:.1f}%"
+            opponent = missing if band.opponent_accuracy is None else f"{band.opponent_accuracy:.1f}%"
+            cpl = missing if band.average_cpl is None else f"{band.average_cpl:.1f}"
+            blunders = missing if band.blunder_rate is None else f"{band.blunder_rate:.1f}%"
+            lines.append(
+                f"{band.label}: {band.moves} moves, accuracy {accuracy}, opponents {opponent}, CPL {cpl}, blunders {blunders}"
+            )
+        return lines
+
+    @staticmethod
+    def _format_accuracy_over_clock(clock_stats: Any) -> List[str]:
+        data = clock_stats.accuracy_by_remaining
+        if not data:
+            return []
+        lines: List[str] = []
+        PlayerStatsTextFormatter._add_section_header(lines, "Accuracy over remaining clock")
+        for remaining, accuracy in data:
+            lines.append(f"{remaining:.0f}% remaining: {accuracy:.1f}%")
         return lines
 
     @staticmethod

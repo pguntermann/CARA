@@ -19,6 +19,11 @@ from app.services.logging_service import LoggingService, init_worker_logging
 from app.utils.concurrency_utils import get_process_pool_max_workers
 from app.services.player_name_match import game_includes_player, player_is_white
 from app.services.player_stats_time_series_user import player_stats_block_with_time_series_overrides
+from app.services.player_stats_clock_service import (
+    AggregatedClockStats,
+    aggregate_clock_stats,
+    build_game_clock_stats,
+)
 
 
 def _process_game_for_stats(game_pgn: str, game_result: str, game_white: str, game_black: str,
@@ -152,6 +157,15 @@ def _process_game_for_stats(game_pgn: str, game_result: str, game_white: str, ga
         player_moves_list = summary_service._extract_player_moves(moves, is_white_game)
         opponent_moves_list = summary_service._extract_player_moves(moves, not is_white_game)
         num_bins = 21  # 0, 5, 10, ..., 100
+        game_clock = build_game_clock_stats(
+            pgn=game_pgn,
+            moves=moves,
+            player_is_white=is_white_game,
+            config=config,
+            summary_service=summary_service,
+            game_index=game_index,
+        )
+
         accuracy_by_progress: List[Tuple[float, Optional[float]]] = []
         opponent_accuracy_by_progress: List[Tuple[float, Optional[float]]] = []
         for i in range(num_bins):
@@ -203,6 +217,7 @@ def _process_game_for_stats(game_pgn: str, game_result: str, game_white: str, ga
             'game_summary': game_summary,
             'accuracy_by_progress': accuracy_by_progress,
             'opponent_accuracy_by_progress': opponent_accuracy_by_progress,
+            'game_clock': game_clock,
         }
     except Exception as e:
         # Log error but don't crash - return None to skip this game
@@ -1109,6 +1124,8 @@ class AggregatedPlayerStats:
     opponent_move_classification: Dict[str, int]
     # Per-game average of opponents' phase accuracy (Opening / Middlegame / Endgame), same method as player phases.
     opponent_phase_accuracy: Dict[str, float]
+    # Clock statistics from games that encode [%clk] and/or [%emt].
+    clock_stats: "AggregatedClockStats"
 
 
 class PlayerStatsService:
@@ -1827,6 +1844,10 @@ class PlayerStatsService:
             activity_heatmap_source_game_indices=activity_indices,
             opponent_move_classification=opponent_move_classification,
             opponent_phase_accuracy=opponent_phase_accuracy,
+            clock_stats=aggregate_clock_stats(
+                [result["game_clock"] for result in game_results if result["game_clock"] is not None],
+                self.config,
+            ),
         )
 
         apply_player_stats_time_series_binning(

@@ -1,5 +1,34 @@
 # Release Notes
 
+# CARA v2.9.5 - It's about time!
+
+**Release Date:** 24.12.2026
+
+This release reads encoded clock times from game PGNs and uses them on the board, in **Player Stats**, and in **Game Summary**. Separate White and Black clock widgets show remaining time and elapsed move time when available or deducible. Player Stats includes new  **Clock Habits**, **Accuracy under time pressure**, and **Accuracy over the remaining clock** sections. Game Summary adds clock figures, a **Time economy** graph, and clock details on the summary graphs and critical moments. 
+
+Both Chess.com and Lichess do encode clock time information, so this feature works very well with the **Import Games from Online** function.
+
+## New Features
+
+- **Clock widgets:** When a PGN encodes `[%clk]` or `[%emt]`, CARA shows a White clock and a Black clock. Each widget can be placed and shown or hidden on its own. The clocks appear only when the game has usable clock times. With a simple `TimeControl` such as `300` or `300+3`, CARA can calculate remaining time from elapsed times, or elapsed time from the change in remaining time.
+- **Player Stats clock analysis:** For analyzed games with usable clock times, Player Stats can show clock habits, accuracy under time pressure, and accuracy over the remaining clock. Overview reports how many games contributed clock times and the player’s accuracy on moves started with a critical remaining clock. Significant Moves lists blunders played with little time left.
+- **Game Summary clock figures:** Key Statistics shows each side’s median move time and longest think. The longest-think move is a link. When remaining time is available, Key Statistics also shows the remaining clock at the end of the game.
+- **Time economy:** When remaining-clock information is available, Game Summary shows a line graph of White’s and Black’s remaining time, with the same phase boundaries as the phase accuracy chart. Click a point to jump to that move, or hover a move for details.
+- **Critical Moments:** Hovering a best or worst move shows think time, and the remaining clock before the move when that time is known. Worst moves played with little time left are marked **low time**.
+
+## Enhancements
+
+- **Board widget layout:** Widget padding is more even around the board, the drop outline matches the landing spot, the evaluation bar has balanced padding on the top and bottom, and the Game Tags widget reserves space only when chips are shown.
+- **Game information:** The header defaults to **Center over board**. Long names can extend past the board edges and stay inside the panel.
+- **Summary graphs:** Hovering a move on the evaluation graph or the phase accuracy graph shows the extended move popup and marks the hovered point. The phase accuracy popup also shows each side’s running accuracy. The evaluation graph popup includes clock details when the game encodes clock times.
+- **Comment editing:** Clock tags stay hidden in the comment dialog and are kept when a comment is saved.
+
+## Documentation
+
+- **User manual:** Clock widgets, Player Stats clock sections, and Game Summary clock information are documented, with additional screenshots.
+
+---
+
 # CARA v2.9.4 - More flow
 
 **Release Date:** 20.12.2026
