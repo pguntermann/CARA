@@ -2517,7 +2517,13 @@
             "label_column_width": 120,
             "margins_width": 40,
             "min_value_width": 150,
-            "min_eco_width": 100
+            "min_eco_width": 100,
+            "link_color": {
+              "$ref": "$_COLOR_PATINA_GREEN"
+            },
+            "encyclopedia_button_size": 18,
+            "encyclopedia_icon_size": 14,
+            "name_icon_spacing": 4
           },
           "analysis_coverage": {
             "banner_background_color": {

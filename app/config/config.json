@@ -278,6 +278,13 @@
           }
         },
         "player_stats": {
+          "openings": {
+            "games_tooltip_title": "Games",
+            "games_tooltip_body": "Open these games in Search Results.",
+            "encyclopedia_tooltip_title": "Opening encyclopedia",
+            "encyclopedia_tooltip_body": "Open the encyclopedia entry for this opening.",
+            "tooltip_wrap_width": 280
+          },
           "placeholder_text_no_player": "Select a player to view statistics",
           "placeholder_text_no_analyzed": "No analyzed games found for this player",
           "placeholder_text_no_source": "Select a data source above to view player statistics.",
