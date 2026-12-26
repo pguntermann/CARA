@@ -707,7 +707,7 @@ class BulkOperationsController(QObject):
             .get("board", {})
             .get("evaluation_bar", {})
         )
-        max_depth = task_params.get("depth", eval_bar_config.get("max_depth_evaluation", 0))
+        max_depth = task_params.get("depth", eval_bar_config.get("max_depth_evaluation", 25))
         time_limit_ms = task_params.get("movetime", 0)
         max_threads = task_params.get("threads", eval_bar_config.get("max_threads", None))
 

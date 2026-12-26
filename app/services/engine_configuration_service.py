@@ -90,7 +90,7 @@ class EngineConfigurationService:
         
         self.evaluation_defaults = {
             "threads": threads_value,
-            "depth": evaluation_config.get("max_depth_evaluation", 0),
+            "depth": evaluation_config.get("max_depth_evaluation", 25),
             "movetime": 0  # No movetime for evaluation
         }
         
@@ -284,21 +284,13 @@ class EngineConfigurationService:
             ))
         
         if task == TaskType.EVALUATION:
-            # Evaluation: runs on infinite analysis (depth=0, movetime=0)
-            # Warn if user sets depth or movetime, as they will be ignored
-            if depth > 0:
-                issues.append(ValidationIssue(
-                    severity=ValidationSeverity.WARNING,
-                    parameter="depth",
-                    message=f"Evaluation engine runs on infinite analysis. Depth setting ({depth}) will be ignored. The engine will continuously analyze until the position changes.",
-                    recommended_value=0
-                ))
-            
+            # Evaluation: depth 0 means unlimited. A positive depth stops the engine
+            # when that depth is reached. Move time is not used.
             if movetime > 0:
                 issues.append(ValidationIssue(
                     severity=ValidationSeverity.WARNING,
                     parameter="movetime",
-                    message=f"Evaluation engine runs on infinite analysis. Move time setting ({movetime}ms) will be ignored. The engine will continuously analyze until the position changes.",
+                    message=f"Move time ({movetime}ms) is not used for the evaluation engine.",
                     recommended_value=0
                 ))
         

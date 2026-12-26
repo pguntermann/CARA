@@ -40,7 +40,7 @@
           },
           "evaluation_bar": {
             "enabled": false,
-            "max_depth_evaluation": 0,
+            "max_depth_evaluation": 25,
             "update_interval_ms": 500,
             "default_threads_formula": {
               "formula": "1"

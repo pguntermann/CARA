@@ -456,15 +456,21 @@ class EngineConfigurationDialog(QDialog):
         self.task_widgets[task]["movetime"] = movetime_edit
         
         # Disable depth and movetime inputs based on task requirements
-        # Evaluation: both depth and movetime are ignored (infinite analysis)
+        # Evaluation: depth is optional (0 = unlimited); movetime is ignored
         # Manual Analysis: both depth and movetime are ignored (continuous analysis)
         # Game Analysis: depth is ignored, movetime is used
         # Brilliancy Detection: depth is ignored (shallow depths from config), movetime is used
-        if task == self.TASK_EVALUATION or task == self.TASK_MANUAL_ANALYSIS:
-            # Disable both depth and movetime for Evaluation and Manual Analysis
+        if task == self.TASK_MANUAL_ANALYSIS:
             depth_edit.setEnabled(False)
             depth_edit.setToolTip("Depth is not used for this task type (infinite/continuous analysis)")
             depth_label.setEnabled(False)
+            movetime_edit.setEnabled(False)
+            movetime_edit.setToolTip("Move time is not used for this task type (infinite/continuous analysis)")
+            movetime_label.setEnabled(False)
+        elif task == self.TASK_EVALUATION:
+            depth_edit.setEnabled(True)
+            depth_edit.setToolTip("Maximum search depth. 0 means unlimited. A higher value stops the evaluation engine when that depth is reached.")
+            depth_label.setEnabled(True)
             movetime_edit.setEnabled(False)
             movetime_edit.setToolTip("Move time is not used for this task type (infinite/continuous analysis)")
             movetime_label.setEnabled(False)

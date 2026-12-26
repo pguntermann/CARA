@@ -201,6 +201,7 @@ class EvaluationBarWidget(QWidget):
         self._evaluation_model: Optional[EvaluationModel] = None
         self._is_flipped = False
         self._horizontal = False
+        self._orientation_applied = False
         
         # Animation state
         self._displayed_value: float = 0.0  # Currently displayed evaluation value
@@ -308,7 +309,10 @@ class EvaluationBarWidget(QWidget):
     def set_orientation(self, orientation: str) -> None:
         """Use a vertical bar on left/right sides, or a horizontal bar on top/bottom."""
         horizontal = str(orientation).strip().lower() == "horizontal"
+        if self._orientation_applied and horizontal == self._horizontal:
+            return
         self._horizontal = horizontal
+        self._orientation_applied = True
         self.setMinimumSize(0, 0)
         self.setMaximumSize(16777215, 16777215)
         if horizontal:

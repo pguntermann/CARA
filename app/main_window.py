@@ -4395,7 +4395,10 @@ class MainWindow(QMainWindow):
             self.controller.get_engine_controller(),
             self
         )
-        dialog.exec()
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            board_model = self.controller.get_board_controller().get_board_model()
+            if board_model.show_evaluation_bar:
+                self.controller.get_evaluation_controller().restart_evaluation_after_settings_change()
     
     def _set_engine_for_all_tasks(self, engine_id: str) -> None:
         """Set this engine for all tasks (Game Analysis, Evaluation, Manual Analysis, Brilliancy Detection)."""

@@ -39,14 +39,14 @@ class EvaluationController:
         # Get progress service for status updates
         self.progress_service = ProgressService.get_instance()
         
-        # Get max depth for progress calculation
-        # Note: max_depth_evaluation is now 0 (infinite analysis) by default
-        # We use it for progress calculation, but if it's 0, we can't calculate progress
-        self.max_depth = config.get("ui", {}).get("panels", {}).get("main", {}).get("board", {}).get("evaluation_bar", {}).get("max_depth_evaluation", 0)
+        # Get max depth for progress calculation.
+        # A configured depth of 0 keeps the search unlimited.
+        self.max_depth = config.get("ui", {}).get("panels", {}).get("main", {}).get("board", {}).get("evaluation_bar", {}).get("max_depth_evaluation", 25)
         
         # Connect service signals to model
         self.evaluation_service.evaluation_update.connect(self._on_evaluation_update)
         self.evaluation_service.error_occurred.connect(self._on_evaluation_error)
+        self.evaluation_service.depth_limit_reached.connect(self._on_depth_limit_reached)
         
         # Get configured thread count for status display
         eval_bar_config = config.get("ui", {}).get("panels", {}).get("main", {}).get("board", {}).get("evaluation_bar", {})
@@ -54,6 +54,15 @@ class EvaluationController:
         
         # Track if we're using manual analysis data
         self._using_manual_analysis = False
+        self._stopped_at_max_depth = False
+        self._last_fen: str | None = None
+        self._last_status_depth = 0
+        self._last_status_centipawns = 0.0
+        self._last_status_is_mate = False
+        self._last_status_mate_moves = 0
+        self._last_status_nps = -1
+        self._last_status_hashfull = -1
+        self._last_status_pv = ""
     
     def get_evaluation_model(self) -> EvaluationModel:
         """Get the evaluation model.
@@ -110,6 +119,10 @@ class EvaluationController:
             self.evaluation_service.evaluation_update.connect(self._on_evaluation_update)
         except TypeError:
             pass  # Already connected
+        try:
+            self.evaluation_service.depth_limit_reached.connect(self._on_depth_limit_reached)
+        except TypeError:
+            pass
         
         # Log evaluation started
         logging_service = LoggingService.get_instance()
@@ -127,6 +140,9 @@ class EvaluationController:
         )
         # Update max_threads with actual configured value
         self.max_threads = task_params.get("threads", self.max_threads)
+        self.max_depth = int(task_params.get("depth", self.max_depth))
+        self._stopped_at_max_depth = False
+        self._last_fen = fen
         
         self.evaluation_model.is_evaluating = True
         self.evaluation_model.reset()
@@ -170,15 +186,57 @@ class EvaluationController:
             thread_is_running = self.evaluation_service.evaluation_thread.running
         
         if thread_exists:
+            # Same position that already reached the max depth stays stopped.
+            if fen == self._last_fen and self._stopped_at_max_depth:
+                return
             # Just updating position: don't reset the model (keep previous eval visible until
             # engine sends new one). Matches manual analysis behavior and avoids bar stuck at 0.
+            # A max-depth stop applies only to the position that reached the limit.
+            self._stopped_at_max_depth = False
+            self._last_fen = fen
             self.evaluation_service.update_position(fen)
             self.evaluation_model.is_evaluating = True
+            engine = self.engine_controller.get_engine_model().get_engine(engine_id)
+            if engine:
+                self.progress_service.set_status(f"Engine analyzing: {engine.name}...")
         else:
             # No thread - starting fresh: reset then start evaluation
             self.evaluation_model.reset()
             self.start_evaluation(fen)
     
+    def restart_evaluation_after_settings_change(self) -> None:
+        """Apply a saved evaluation depth to the current position.
+
+        Manual analysis keeps feeding the evaluation bar, so the evaluation
+        engine stays unused while that analysis is running.
+        """
+        if self._using_manual_analysis:
+            return
+        if self.manual_analysis_controller:
+            analysis_model = self.manual_analysis_controller.get_analysis_model()
+            if analysis_model.is_analyzing:
+                return
+        engine_id = self.engine_controller.get_engine_assignment(TASK_EVALUATION)
+        if not engine_id:
+            return
+        engine = self.engine_controller.get_engine_model().get_engine(engine_id)
+        if not engine or not self._last_fen:
+            return
+        if not self.evaluation_service.evaluation_thread:
+            return
+        from app.services.engine_parameters_service import EngineParametersService
+        task_params = EngineParametersService.get_task_parameters_for_engine(
+            Path(engine.path),
+            "evaluation",
+            self.config,
+        )
+        self.max_depth = int(task_params.get("depth", self.max_depth))
+        self._stopped_at_max_depth = False
+        self.evaluation_model.is_evaluating = True
+        self.progress_service.show_progress()
+        self.progress_service.set_status(f"Engine analyzing: {engine.name}...")
+        self.evaluation_service.restart_with_current_depth(Path(engine.path))
+
     def stop_evaluation(self) -> None:
         """Stop current evaluation."""
         # Disconnect from manual analysis if we were using it
@@ -190,6 +248,10 @@ class EvaluationController:
             self.evaluation_service.evaluation_update.disconnect(self._on_evaluation_update)
         except TypeError:
             pass  # Not connected, ignore
+        try:
+            self.evaluation_service.depth_limit_reached.disconnect(self._on_depth_limit_reached)
+        except TypeError:
+            pass
         
         # Log evaluation stopped
         logging_service = LoggingService.get_instance()
@@ -198,6 +260,8 @@ class EvaluationController:
         # Stop evaluation service (this ensures no more updates are emitted)
         self.evaluation_service.stop_evaluation()
         self._using_manual_analysis = False  # Ensure flag is cleared
+        self._stopped_at_max_depth = False
+        self._last_fen = None
         self.evaluation_model.is_evaluating = False
         self.evaluation_model.reset()
         
@@ -236,9 +300,54 @@ class EvaluationController:
         self.evaluation_model.is_mate = is_mate
         self.evaluation_model.mate_moves = mate_moves
         self.evaluation_model.depth = depth
+        self._last_status_depth = depth
+        self._last_status_centipawns = centipawns
+        self._last_status_is_mate = is_mate
+        self._last_status_mate_moves = mate_moves
+        self._last_status_nps = nps
+        self._last_status_hashfull = hashfull
+        self._last_status_pv = pv
+        if self._stopped_at_max_depth:
+            self._update_progress_status(
+                depth, centipawns, is_mate, mate_moves, nps, hashfull, pv, stopped_at_max_depth=True
+            )
+            return
         self._update_progress_status(depth, centipawns, is_mate, mate_moves, nps, hashfull, pv)
     
-    def _update_progress_status(self, depth: int, centipawns: float, is_mate: bool, mate_moves: int, nps: int, hashfull: int, pv: str) -> None:
+    def _on_depth_limit_reached(self, depth: int) -> None:
+        """Show that the evaluation engine stopped because it reached the max depth."""
+        if self._using_manual_analysis:
+            return
+        QTimer.singleShot(0, lambda d=depth: self._apply_depth_limit_reached(d))
+
+    def _apply_depth_limit_reached(self, depth: int) -> None:
+        """Apply the max-depth stop on the UI thread."""
+        if self._using_manual_analysis:
+            return
+        self._stopped_at_max_depth = True
+        reached_depth = depth if depth > 0 else self._last_status_depth
+        self._update_progress_status(
+            reached_depth,
+            self._last_status_centipawns,
+            self._last_status_is_mate,
+            self._last_status_mate_moves,
+            self._last_status_nps,
+            self._last_status_hashfull,
+            self._last_status_pv,
+            stopped_at_max_depth=True,
+        )
+
+    def _update_progress_status(
+        self,
+        depth: int,
+        centipawns: float,
+        is_mate: bool,
+        mate_moves: int,
+        nps: int,
+        hashfull: int,
+        pv: str,
+        stopped_at_max_depth: bool = False,
+    ) -> None:
         """Update progress bar status with evaluation details.
         
         Args:
@@ -280,7 +389,15 @@ class EvaluationController:
                 eval_str = f"{pawns:.2f}"
         
         # Build status message with hardware info
-        status_parts = [f"Engine analyzing: {engine_name}", f"Depth: {depth}", f"Eval: {eval_str}"]
+        if stopped_at_max_depth:
+            status_parts = [
+                f"Engine stopped: {engine_name}",
+                f"Max depth {self.max_depth} reached",
+                f"Depth: {depth}",
+                f"Eval: {eval_str}",
+            ]
+        else:
+            status_parts = [f"Engine analyzing: {engine_name}", f"Depth: {depth}", f"Eval: {eval_str}"]
         
         # Add thread count if configured
         if self.max_threads is not None:
@@ -310,7 +427,10 @@ class EvaluationController:
         self.progress_service.set_status(status_message)
         
         # Update progress bar based on depth
-        if self.max_depth > 0 and depth > 0:
+        if stopped_at_max_depth:
+            self.progress_service.set_indeterminate(False)
+            self.progress_service.set_progress(100)
+        elif self.max_depth > 0 and depth > 0:
             # Capped depth - show as percentage (0-100% based on max_depth)
             # Disable indeterminate mode and show normal progress
             self.progress_service.set_indeterminate(False)
@@ -349,6 +469,11 @@ class EvaluationController:
             self.evaluation_service.evaluation_update.disconnect(self._on_evaluation_update)
         except TypeError:
             pass  # Not connected, ignore
+        try:
+            self.evaluation_service.depth_limit_reached.disconnect(self._on_depth_limit_reached)
+        except TypeError:
+            pass
+        self._stopped_at_max_depth = False
         
         # Set flag to prevent processing any pending evaluation updates
         self._using_manual_analysis = True
@@ -408,6 +533,10 @@ class EvaluationController:
             self.evaluation_service.evaluation_update.connect(self._on_evaluation_update)
         except TypeError:
             pass  # Already connected, ignore
+        try:
+            self.evaluation_service.depth_limit_reached.connect(self._on_depth_limit_reached)
+        except TypeError:
+            pass
         
         # Clear evaluation model (will be updated by evaluation engine when it starts)
         self.evaluation_model.reset()
