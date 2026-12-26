@@ -625,6 +625,124 @@
       }
     },
     "dialogs": {
+      "engine_configuration": {
+        "tooltips": {
+          "wrap_width": 320,
+          "engine_path_title": "Engine path",
+          "engine_path_body": "This is the full path of the engine program.",
+          "help_title": "User manual",
+          "help_body": "Open the user manual at the engine configuration section.",
+          "reset_title": "Reset to Defaults",
+          "reset_body": "Restore the recommended settings for every task on this engine.",
+          "copy_title": "Copy",
+          "copy_body": "Copy this task's engine-specific settings so you can paste them into another task.",
+          "paste_title": "Paste",
+          "paste_body": "Paste the engine-specific settings copied from another task.",
+          "threads_title": "Threads",
+          "threads_body": "How many processor threads this engine may use for this task. Enter a number from 1 to 512. Extra threads can help the engine look at more positions, but search depth grows much more slowly than the thread count. Leave enough capacity for CARA itself.",
+          "evaluation_threads_body": "How many processor threads the evaluation engine may use. One thread is usually sufficient. Enter a number from 1 to 512. Extra threads can help the engine look at more positions, but search depth grows much more slowly than the thread count.",
+          "depth_title": "Max Depth",
+          "evaluation_depth_body": "How many half-moves ahead the evaluation engine looks. Enter 0 to keep searching until the position changes. A higher number stops the engine when that depth is reached.",
+          "manual_depth_body": "Manual analysis keeps searching while you study the position, so a depth limit is not used.",
+          "game_analysis_depth_body": "Game analysis uses Move Time for each position, so this depth limit stays unused.",
+          "brilliancy_depth_body": "Brilliancy detection uses its own shallow search depths, so this depth limit stays unused.",
+          "movetime_title": "Move Time",
+          "movetime_body": "How long the engine may spend on each move, in milliseconds. 1000 means one second.",
+          "evaluation_movetime_body": "Evaluation does not use a move time. The engine searches by depth instead.",
+          "manual_movetime_body": "Manual analysis keeps searching while you study the position, so a move time is not used.",
+          "option_spin_body": "A numeric setting reported by this engine.",
+          "option_check_body": "Turn this engine setting on or off.",
+          "option_combo_body": "Choose one of the values this engine offers for this setting.",
+          "option_string_body": "A text value for this engine setting.",
+          "detail_task_label": "Task",
+          "detail_recommended_label": "Recommended",
+          "detail_range_label": "Range",
+          "detail_allowed_label": "Allowed",
+          "detail_default_label": "Engine default",
+          "threads_range": "1 to {cpu_count}",
+          "movetime_ms": "{movetime} ms",
+          "recommended_fallback": "Engine default",
+          "task_names": {
+            "evaluation": "Evaluation",
+            "game_analysis": "Game Analysis",
+            "manual_analysis": "Manual Analysis",
+            "brilliancy_detection": "Brilliancy Detection"
+          },
+          "option_range": "{minimum} to {maximum}",
+          "option_default": "{default}",
+          "option_guidance": {
+            "Hash": {
+              "recommended": "16 MB or more"
+            },
+            "Ponder": {
+              "recommended": "Off"
+            },
+            "UCI_Chess960": {
+              "recommended": "Off, unless the game uses Chess960"
+            },
+            "UCI_ShowWDL": {
+              "tasks": {
+                "manual_analysis": "On"
+              },
+              "recommended": "Engine default"
+            },
+            "MultiPV": {
+              "tasks": {
+                "evaluation": "1",
+                "game_analysis": "CARA uses 3 for this task",
+                "manual_analysis": "Set the line count in Manual Analysis",
+                "brilliancy_detection": "Not used for this task"
+              }
+            }
+          },
+          "options": {
+            "Hash": {
+              "title": "Hash",
+              "body": "Memory, in megabytes, that the engine uses to remember positions it has already searched. A larger value can make repeated searches faster and uses more RAM."
+            },
+            "MultiPV": {
+              "title": "MultiPV",
+              "body": "How many best lines the engine reports. 1 shows only the best line. A higher number shows alternative lines as well."
+            },
+            "MoveOverhead": {
+              "title": "Move Overhead",
+              "body": "Extra milliseconds reserved so the engine can finish a move without losing on time."
+            },
+            "UCI_Chess960": {
+              "title": "Chess960",
+              "body": "Turn this on when the game uses Chess960, also called Fischer Random, starting positions."
+            },
+            "Ponder": {
+              "title": "Ponder",
+              "body": "Lets the engine think during the opponent's time. Leave this off unless you specifically want pondering."
+            },
+            "SyzygyPath": {
+              "title": "Syzygy Path",
+              "body": "Folder that contains Syzygy endgame tablebases. Leave this empty if you do not use tablebases."
+            },
+            "SyzygyProbeLimit": {
+              "title": "Syzygy Probe Limit",
+              "body": "Largest number of pieces for which the engine looks up tablebase positions."
+            },
+            "UCI_ShowWDL": {
+              "title": "Show WDL",
+              "body": "Ask the engine to report win, draw, and loss chances together with its evaluation."
+            },
+            "UCI_LimitStrength": {
+              "title": "Limit Strength",
+              "body": "Turn this on to make the engine play below its full strength."
+            },
+            "UCI_Elo": {
+              "title": "Playing Strength",
+              "body": "Target playing strength in Elo when Limit Strength is turned on."
+            },
+            "Skill Level": {
+              "title": "Skill Level",
+              "body": "Lower values make the engine play weaker moves on purpose."
+            }
+          }
+        }
+      },
       "ai_model_settings": {
         "default_custom_base_url": "http://localhost:1234/v1",
         "custom_endpoint_disclaimer": {

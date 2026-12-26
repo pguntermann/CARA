@@ -25,6 +25,7 @@ class HoverDetailTip:
 
     title: str
     details: Tuple[Tuple[str, str], ...] = ()
+    body: str = ""
 
 
 class HoverDetailPopup(QWidget):
@@ -37,6 +38,7 @@ class HoverDetailPopup(QWidget):
         self._caret_edge = "top"
         self._caret_x = 0
         self._content_size = QSize(0, 0)
+        self._wrap_width = 0
 
         self.setWindowFlags(
             Qt.WindowType.ToolTip
@@ -72,6 +74,9 @@ class HoverDetailPopup(QWidget):
         layout.setSpacing(4)
 
         self._title = self._make_label(self._title_font, self._style.title_color)
+        self._body = self._make_label(self._body_font, self._style.text)
+        self._body.setWordWrap(True)
+        self._body.hide()
         self._separator = QWidget()
         self._separator.setFixedHeight(1)
         sep = self._style.separator_color
@@ -84,8 +89,10 @@ class HoverDetailPopup(QWidget):
         self._details_layout = QVBoxLayout(self._details_host)
         self._details_layout.setContentsMargins(0, 2, 0, 0)
         self._details_layout.setSpacing(2)
+        self._details_layout.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
 
         layout.addWidget(self._title)
+        layout.addWidget(self._body)
         layout.addWidget(self._separator)
         layout.addWidget(self._details_host)
 
@@ -93,11 +100,19 @@ class HoverDetailPopup(QWidget):
     def hover_delay_ms(self) -> int:
         return self._style.hover_delay_ms
 
-    def present_at(self, global_rect: QRect, tip: HoverDetailTip, *, owner: QWidget) -> None:
+    def present_at(
+        self,
+        global_rect: QRect,
+        tip: HoverDetailTip,
+        *,
+        owner: QWidget,
+        wrap_width: int = 0,
+    ) -> None:
         """Show ``tip`` with the caret aimed at a rectangle in global coordinates."""
         if global_rect.isEmpty() or not owner.isVisible():
             return
         self._anchor = owner
+        self._wrap_width = max(0, int(wrap_width))
         self._apply_tip(tip)
 
         unbounded = 16777215
@@ -186,6 +201,9 @@ class HoverDetailPopup(QWidget):
 
     def _apply_tip(self, tip: HoverDetailTip) -> None:
         self._title.setText(tip.title)
+        body = tip.body.strip()
+        self._body.setText(body)
+        self._body.setVisible(bool(body))
         self._separator.setVisible(bool(tip.details))
         self._clear_details()
         label_width = self._label_column_width(tip.details)
@@ -224,6 +242,25 @@ class HoverDetailPopup(QWidget):
     def _label_column_width(self, details: Tuple[Tuple[str, str], ...]) -> int:
         return max((self._label_text_size(label)[0] for label, _value in details), default=0)
 
+    def _detail_value_size(self, text: str, label_width: int, row_spacing: int) -> Tuple[int, int]:
+        value_w, value_h = self._label_text_size(text)
+        if self._wrap_width <= 0:
+            return value_w, value_h
+        max_value_width = max(1, self._wrap_width - label_width - row_spacing)
+        if value_w <= max_value_width:
+            return value_w, value_h
+        metrics = QFontMetrics(self._body_font)
+        unbounded = 16777215
+        rect = metrics.boundingRect(
+            0,
+            0,
+            max_value_width,
+            unbounded,
+            int(Qt.TextFlag.TextWordWrap),
+            text,
+        )
+        return max_value_width, max(value_h, rect.height() + 2)
+
     def _label_text_size(self, text: str) -> Tuple[int, int]:
         if not text:
             return 0, 0
@@ -236,13 +273,32 @@ class HoverDetailPopup(QWidget):
         metrics = QFontMetrics(self._title_font)
         return metrics.boundingRect(text).width() + 4, metrics.height() + 2
 
+    def _wrapped_body_size(self) -> Tuple[int, int]:
+        text = self._body.text()
+        if not text:
+            return 0, 0
+        metrics = QFontMetrics(self._body_font)
+        single_width = metrics.horizontalAdvance(text) + 4
+        max_width = self._wrap_width if self._wrap_width > 0 else single_width
+        if single_width <= max_width:
+            return single_width, metrics.height() + 2
+        unbounded = 16777215
+        rect = metrics.boundingRect(0, 0, max_width, unbounded, int(Qt.TextFlag.TextWordWrap), text)
+        return max_width, max(metrics.height() + 2, rect.height() + 2)
+
     def _preferred_content_size(self) -> QSize:
         title_w, title_h = self._title_text_size(self._title.text())
         self._title.setMinimumSize(title_w, title_h)
         blocks = [(title_w, title_h)]
 
+        if not self._body.isHidden():
+            body_w, body_h = self._wrapped_body_size()
+            self._body.setMinimumSize(body_w, body_h)
+            self._body.setMaximumWidth(body_w)
+            blocks.append((body_w, body_h))
+
         detail_w, detail_h, rows = self._detail_block_size()
-        if self._separator.isVisible():
+        if not self._separator.isHidden():
             blocks.append((0, max(1, self._separator.height())))
         if rows:
             blocks.append((detail_w, detail_h))
@@ -268,6 +324,9 @@ class HoverDetailPopup(QWidget):
         detail_h = 0
         rows = 0
         spacing = self._details_layout.spacing()
+        measured = []
+        label_w = 0
+        value_w = 0
         for index in range(self._details_layout.count()):
             item = self._details_layout.itemAt(index)
             row = item.widget() if item is not None else None
@@ -279,16 +338,30 @@ class HoverDetailPopup(QWidget):
             if not isinstance(name, QLabel) or not isinstance(value, QLabel):
                 continue
             _name_w, name_h = self._label_text_size(name.text())
-            value_w, value_h = self._label_text_size(value.text())
             column_w = name.maximumWidth()
             if column_w >= 16777215:
                 column_w = _name_w
-            name.setFixedWidth(column_w)
+            label_w = max(label_w, column_w)
+            natural_w, _natural_h = self._label_text_size(value.text())
+            value_w = max(value_w, natural_w)
+            measured.append((row, row_layout, name, value, column_w, name_h))
+        if self._wrap_width > 0 and measured:
+            row_spacing = measured[0][1].spacing()
+            value_w = min(value_w, max(1, self._wrap_width - label_w - row_spacing))
+        for row, row_layout, name, value, _column_w, name_h in measured:
+            _shown_w, value_h = self._detail_value_size(value.text(), label_w, row_layout.spacing())
+            shown_w = value_w
+            name.setFixedWidth(label_w)
             name.setMinimumHeight(name_h)
-            value.setMinimumSize(value_w, value_h)
-            row_w = column_w + row_layout.spacing() + value_w
+            name.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            value.setWordWrap(self._wrap_width > 0)
+            value.setFixedWidth(shown_w)
+            value.setMinimumHeight(value_h)
+            value.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            row_w = label_w + row_layout.spacing() + shown_w
             row_h = max(name_h, value_h)
-            row.setMinimumSize(row_w, row_h)
+            row.setFixedWidth(row_w)
+            row.setMinimumHeight(row_h)
             row_layout.invalidate()
             detail_w = max(detail_w, row_w)
             detail_h += row_h
@@ -317,9 +390,11 @@ class HoverDetailPopup(QWidget):
             name.setFixedWidth(label_width)
         shown = self._make_label(self._body_font, self._style.text)
         shown.setText(value)
+        shown.setWordWrap(self._wrap_width > 0)
         shown.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(name, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(shown, 1, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(name, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(shown, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        layout.addStretch(1)
         return row
 
     def _make_label(self, font: QFont, color: Rgb) -> QLabel:
