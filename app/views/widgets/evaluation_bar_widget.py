@@ -114,6 +114,7 @@ class EvalBarValueTip(QWidget):
         *,
         sign: int = 0,
         cursor_global: Optional[QPoint] = None,
+        horizontal: bool = False,
     ) -> None:
         if not self._enabled or not anchor.isVisible():
             return
@@ -139,11 +140,20 @@ class EvalBarValueTip(QWidget):
             return
         avail = screen.availableGeometry()
         cursor_pos = cursor_global if cursor_global is not None else QCursor.pos()
-        y = cursor_pos.y() - tip_h // 2
-        x = anchor.mapToGlobal(QPoint(anchor.width() + self._anchor_gap, 0)).x()
-        # Prefer right of bar; flip left if it would leave the screen.
-        if x + tip_w > avail.right():
-            x = anchor.mapToGlobal(QPoint(0, 0)).x() - self._anchor_gap - tip_w
+        if horizontal:
+            # Follow the pointer along the bar and sit just below it, or above if needed.
+            x = cursor_pos.x() - tip_w // 2
+            bar_top = anchor.mapToGlobal(QPoint(0, 0)).y()
+            bar_bottom = anchor.mapToGlobal(QPoint(0, anchor.height())).y()
+            y = bar_bottom + self._anchor_gap
+            if y + tip_h > avail.bottom():
+                y = bar_top - self._anchor_gap - tip_h
+        else:
+            y = cursor_pos.y() - tip_h // 2
+            x = anchor.mapToGlobal(QPoint(anchor.width() + self._anchor_gap, 0)).x()
+            # Prefer right of bar; flip left if it would leave the screen.
+            if x + tip_w > avail.right():
+                x = anchor.mapToGlobal(QPoint(0, 0)).x() - self._anchor_gap - tip_w
         y = max(avail.top(), min(y, avail.bottom() - tip_h + 1))
         x = max(avail.left(), min(x, avail.right() - tip_w + 1))
         self.move(x, y)
@@ -427,6 +437,7 @@ class EvaluationBarWidget(QWidget):
             text,
             sign=self._evaluation_sign(model),
             cursor_global=cursor_global,
+            horizontal=self._horizontal,
         )
 
     @staticmethod
@@ -553,14 +564,14 @@ class EvaluationBarWidget(QWidget):
                 painter.drawLine(0, int(div_y), width, int(div_y))
 
     def _paint_horizontal(self, painter: QPainter, width: int, height: int, eval_value: float) -> None:
-        """White advantage grows leftward from the center."""
+        """White advantage grows rightward from the center."""
         center_x = width / 2.0
         white_width, black_width = self._advantage_extent(eval_value, center_x)
 
         if white_width > 0:
-            painter.fillRect(QRectF(center_x - white_width, 0, white_width, height), QBrush(self.white_color))
+            painter.fillRect(QRectF(center_x, 0, white_width, height), QBrush(self.white_color))
         if black_width > 0:
-            painter.fillRect(QRectF(center_x, 0, black_width, height), QBrush(self.black_color))
+            painter.fillRect(QRectF(center_x - black_width, 0, black_width, height), QBrush(self.black_color))
 
         center_pen = QPen(self._center_line_color, self._center_line_width, self._center_line_style)
         painter.setPen(center_pen)
