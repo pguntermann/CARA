@@ -91,7 +91,8 @@ class EngineConfigurationService:
         self.evaluation_defaults = {
             "threads": threads_value,
             "depth": evaluation_config.get("max_depth_evaluation", 25),
-            "movetime": 0  # No movetime for evaluation
+            "movetime": 0,  # No movetime for evaluation
+            "OwnBook": False,  # Search the position instead of playing a book move
         }
         
         # Manual Analysis defaults
@@ -165,7 +166,8 @@ class EngineConfigurationService:
             task: Task type.
             
         Returns:
-            Dictionary with recommended default values (threads, depth, movetime).
+            Dictionary with recommended default values (threads, depth, movetime,
+            and task-specific engine options such as evaluation OwnBook).
         """
         if task == TaskType.EVALUATION:
             return self.evaluation_defaults.copy()
@@ -377,9 +379,13 @@ class EngineConfigurationService:
         updated["threads"] = recommended["threads"]
         updated["depth"] = recommended["depth"]
         updated["movetime"] = recommended["movetime"]
-        
-        # Preserve engine-specific options
+
+        # Evaluation keeps OwnBook off so a depth-limited search still evaluates.
+        if task == TaskType.EVALUATION and "OwnBook" in recommended:
+            updated["OwnBook"] = recommended["OwnBook"]
+
+        # Preserve other engine-specific options
         # (They are not overridden)
-        
+
         return updated
 

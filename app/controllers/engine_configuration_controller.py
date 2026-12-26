@@ -200,12 +200,23 @@ class EngineConfigurationController(QObject):
             name = option.get("name", "")
             if not name or option.get("type") == "button" or name == "Threads":
                 continue
-            default = option.get("default")
-            if default is not None:
-                out[name] = default
-            else:
-                out[name] = "" if option.get("type") in ("string", "combo") else False
+            out[name] = self.default_engine_option_value(task, option)
         return out
+
+    def default_engine_option_value(self, task: str, option: Dict[str, Any]) -> Any:
+        """Return the default value for one engine option on a task.
+
+        Evaluation keeps OwnBook off so the engine searches the position.
+        Other options use the engine default.
+        """
+        name = option.get("name", "")
+        recommended = self.get_recommended_defaults(task)
+        if name in recommended and name not in ("threads", "depth", "movetime"):
+            return recommended[name]
+        default = option.get("default")
+        if default is not None:
+            return default
+        return "" if option.get("type") in ("string", "combo") else False
 
     def should_show_validation_dialog(self, validation_results: Dict[str, ValidationResult]) -> bool:
         """Return True if validation results contain issues the user should see."""

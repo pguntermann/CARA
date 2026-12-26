@@ -693,6 +693,12 @@
                 "manual_analysis": "Set the line count in Manual Analysis",
                 "brilliancy_detection": "Not used for this task"
               }
+            },
+            "OwnBook": {
+              "tasks": {
+                "evaluation": "Off"
+              },
+              "recommended": "Engine default"
             }
           },
           "options": {
@@ -703,6 +709,10 @@
             "MultiPV": {
               "title": "MultiPV",
               "body": "How many best lines the engine reports. 1 shows only the best line. A higher number shows alternative lines as well."
+            },
+            "OwnBook": {
+              "title": "Own Book",
+              "body": "Lets the engine choose moves from its opening book. Leave this off for evaluation so the engine searches the position and reports a score. With a depth limit, a book reply can stop at once and leave the evaluation unfinished."
             },
             "MoveOverhead": {
               "title": "Move Overhead",

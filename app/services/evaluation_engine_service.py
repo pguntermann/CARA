@@ -690,6 +690,7 @@ class EvaluationEngineService(QObject):
         for key, value in task_params.items():
             if key not in ["threads", "depth", "movetime"]:
                 engine_options[key] = value
+        engine_options = self._with_evaluation_ownbook_default(engine_path, engine_options)
         
         # Create and start new evaluation thread
         self.current_engine_path = engine_path
@@ -801,6 +802,26 @@ class EvaluationEngineService(QObject):
             "evaluation",
             self.config,
         )
+
+    def _with_evaluation_ownbook_default(
+        self,
+        engine_path: Path,
+        engine_options: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Keep evaluation OwnBook off unless the saved settings turn it on.
+
+        A book reply can finish a depth-limited search immediately and leave
+        the evaluation bar without a searched score.
+        """
+        if "OwnBook" in engine_options:
+            return engine_options
+        from app.services.engine_parameters_service import EngineParametersService
+        options = EngineParametersService.get_instance().get_engine_options(str(engine_path))
+        if options and not any(option.get("name") == "OwnBook" for option in options):
+            return engine_options
+        updated = dict(engine_options)
+        updated["OwnBook"] = False
+        return updated
 
     def restart_with_current_depth(self, engine_path: Path) -> None:
         """Reload the evaluation depth and search the current position again."""

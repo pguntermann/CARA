@@ -790,7 +790,10 @@ class EngineConfigurationDialog(QDialog):
                     continue
                 
                 # Get saved value for this option (if available)
-                saved_value = saved_params.get(option_name, option_default)
+                if option_name in saved_params:
+                    saved_value = saved_params[option_name]
+                else:
+                    saved_value = self.controller.default_engine_option_value(task, option)
                 
                 # Create appropriate widget based on option type
                 widget = self._create_option_widget(option_type, saved_value, option_min, option_max, option_var)
