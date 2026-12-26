@@ -29,6 +29,8 @@ class EvaluationController:
         self.config = config
         self.engine_controller = engine_controller
         self.manual_analysis_controller = manual_analysis_controller
+        self.game_analysis_controller = None
+        self.bulk_analysis_controller = None
         
         # Initialize evaluation model
         self.evaluation_model = EvaluationModel()
@@ -54,6 +56,10 @@ class EvaluationController:
         
         # Track if we're using manual analysis data
         self._using_manual_analysis = False
+        # Game Analysis, including brilliant-move detection, owns the status bar.
+        self._game_analysis_holds_status = False
+        # Bulk Analysis owns the status bar until its dialog finishes hiding progress.
+        self._bulk_analysis_holds_status = False
         self._stopped_at_max_depth = False
         self._last_fen: str | None = None
         self._last_status_depth = 0
@@ -71,6 +77,115 @@ class EvaluationController:
             The EvaluationModel instance for observing evaluation state.
         """
         return self.evaluation_model
+
+    def set_game_analysis_controller(self, game_analysis_controller) -> None:
+        """Let Game Analysis take the status bar while it is running."""
+        self.game_analysis_controller = game_analysis_controller
+        if game_analysis_controller is None:
+            return
+        game_analysis_controller.analysis_started.connect(self._on_game_analysis_started)
+        game_analysis_controller.analysis_completed.connect(self._on_game_analysis_finished)
+        game_analysis_controller.analysis_cancelled.connect(self._on_game_analysis_finished)
+
+    def _on_game_analysis_started(self) -> None:
+        """Keep Evaluation Bar status updates off the status line during Game Analysis."""
+        self._game_analysis_holds_status = True
+
+    def _on_game_analysis_finished(self) -> None:
+        """Return the status line to the Evaluation Bar after Game Analysis ends."""
+        self._game_analysis_holds_status = False
+        self._restore_evaluation_status()
+
+    def set_bulk_analysis_controller(self, bulk_analysis_controller) -> None:
+        """Let Bulk Analysis take the status bar while it is running."""
+        self.bulk_analysis_controller = bulk_analysis_controller
+        if bulk_analysis_controller is None:
+            return
+        bulk_analysis_controller.analysis_started.connect(self._on_bulk_analysis_started)
+        bulk_analysis_controller.finished.connect(self._on_bulk_analysis_finished)
+
+    def _on_bulk_analysis_started(self) -> None:
+        """Keep Evaluation Bar status updates off the status line during Bulk Analysis."""
+        self._bulk_analysis_holds_status = True
+
+    def _on_bulk_analysis_finished(self, _success: bool = False, _message: str = "") -> None:
+        """Restore Evaluation Bar status after Bulk Analysis finishes hiding progress."""
+        # The bulk analysis dialog sets its completion status and hides progress
+        # in its own finished handler. Restore on the next event-loop turn so
+        # that hide does not wipe the Evaluation Bar status.
+        QTimer.singleShot(0, self._release_bulk_analysis_status)
+
+    def _release_bulk_analysis_status(self) -> None:
+        """Give the status line back once the bulk analysis thread has stopped."""
+        thread = None
+        if self.bulk_analysis_controller is not None:
+            thread = self.bulk_analysis_controller.get_analysis_thread()
+        if thread is not None and thread.isRunning():
+            try:
+                thread.finished.disconnect(self._on_bulk_analysis_thread_finished)
+            except TypeError:
+                pass
+            thread.finished.connect(self._on_bulk_analysis_thread_finished)
+            if not thread.isRunning():
+                QTimer.singleShot(0, self._release_bulk_analysis_status)
+            return
+        self._bulk_analysis_holds_status = False
+        self._restore_evaluation_status()
+
+    def _on_bulk_analysis_thread_finished(self) -> None:
+        """Finish the Bulk Analysis status handoff after the worker thread exits."""
+        QTimer.singleShot(0, self._release_bulk_analysis_status)
+
+    def _progress_status_reserved(self) -> bool:
+        """True when another task should keep the shared status line and progress bar."""
+        if self._using_manual_analysis:
+            return True
+        if self.manual_analysis_controller:
+            analysis_model = self.manual_analysis_controller.get_analysis_model()
+            if analysis_model.is_analyzing:
+                return True
+        if self._game_analysis_holds_status:
+            return True
+        if self.game_analysis_controller and self.game_analysis_controller.is_analyzing:
+            return True
+        if self._bulk_analysis_holds_status:
+            return True
+        if self.bulk_analysis_controller and self.bulk_analysis_controller.is_analysis_running():
+            return True
+        return False
+
+    def _restore_evaluation_status(self) -> None:
+        """Show the latest Evaluation Bar status if the bar is still evaluating."""
+        if self._progress_status_reserved():
+            return
+        if not self.evaluation_model.is_evaluating and self.evaluation_service.evaluation_thread is None:
+            return
+        self.progress_service.show_progress()
+        if (
+            self._stopped_at_max_depth
+            or self._last_status_depth > 0
+            or self._last_status_pv
+            or self._last_status_centipawns != 0.0
+            or self._last_status_is_mate
+        ):
+            self._update_progress_status(
+                self._last_status_depth,
+                self._last_status_centipawns,
+                self._last_status_is_mate,
+                self._last_status_mate_moves,
+                self._last_status_nps,
+                self._last_status_hashfull,
+                self._last_status_pv,
+                stopped_at_max_depth=self._stopped_at_max_depth,
+            )
+            return
+        engine_id = self.engine_controller.get_engine_assignment(TASK_EVALUATION)
+        engine_name = "Engine"
+        if engine_id:
+            engine = self.engine_controller.get_engine_model().get_engine(engine_id)
+            if engine:
+                engine_name = engine.name
+        self.progress_service.set_status(f"Engine analyzing: {engine_name}...")
     
     def start_evaluation(self, fen: str) -> bool:
         """Start evaluation for a position.
@@ -147,10 +262,11 @@ class EvaluationController:
         self.evaluation_model.is_evaluating = True
         self.evaluation_model.reset()
         
-        # Show progress bar and set initial status
-        self.progress_service.show_progress()
-        self.progress_service.set_progress(0)
-        self.progress_service.set_status(f"Engine analyzing: {engine.name}...")
+        # Show progress bar and set initial status unless another task owns them
+        if not self._progress_status_reserved():
+            self.progress_service.show_progress()
+            self.progress_service.set_progress(0)
+            self.progress_service.set_status(f"Engine analyzing: {engine.name}...")
         
         self._using_manual_analysis = False
         return self.evaluation_service.start_evaluation(engine_path, fen)
@@ -197,7 +313,7 @@ class EvaluationController:
             self.evaluation_service.update_position(fen)
             self.evaluation_model.is_evaluating = True
             engine = self.engine_controller.get_engine_model().get_engine(engine_id)
-            if engine:
+            if engine and not self._progress_status_reserved():
                 self.progress_service.set_status(f"Engine analyzing: {engine.name}...")
         else:
             # No thread - starting fresh: reset then start evaluation
@@ -233,8 +349,9 @@ class EvaluationController:
         self.max_depth = int(task_params.get("depth", self.max_depth))
         self._stopped_at_max_depth = False
         self.evaluation_model.is_evaluating = True
-        self.progress_service.show_progress()
-        self.progress_service.set_status(f"Engine analyzing: {engine.name}...")
+        if not self._progress_status_reserved():
+            self.progress_service.show_progress()
+            self.progress_service.set_status(f"Engine analyzing: {engine.name}...")
         self.evaluation_service.restart_with_current_depth(Path(engine.path))
 
     def stop_evaluation(self) -> None:
@@ -265,8 +382,8 @@ class EvaluationController:
         self.evaluation_model.is_evaluating = False
         self.evaluation_model.reset()
         
-        # Hide progress bar (only if not using manual analysis)
-        if not self._using_manual_analysis:
+        # Hide progress bar only when no other task is using it
+        if not self._progress_status_reserved():
             self.progress_service.hide_progress()
             self.progress_service.set_progress(0)
     
@@ -359,8 +476,8 @@ class EvaluationController:
             hashfull: Hash table usage 0-1000 (-1 if not available).
             pv: Principal variation as space-separated moves (empty string if not available).
         """
-        # Don't update status if we're using manual analysis (manual analysis handles it)
-        if self._using_manual_analysis:
+        # Don't update status if another task owns the status line
+        if self._progress_status_reserved():
             return
         
         # Get engine name for status
@@ -452,8 +569,9 @@ class EvaluationController:
         # Mark as not evaluating temporarily
         self.evaluation_model.is_evaluating = False
         
-        # Update progress bar with error status
-        self.progress_service.set_status(f"Evaluation error: {error_message}")
+        # Update progress bar with error status unless another task owns it
+        if not self._progress_status_reserved():
+            self.progress_service.set_status(f"Evaluation error: {error_message}")
         
         # Try to restart evaluation if we still have an engine path
         # The service will handle restarting if the bar is still visible
