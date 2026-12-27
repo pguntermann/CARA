@@ -106,7 +106,8 @@ class EngineConfigurationService:
         self.manual_analysis_defaults = {
             "threads": threads_value,
             "depth": 0,  # No depth for manual analysis
-            "movetime": 0  # No movetime for manual analysis
+            "movetime": 0,  # No movetime for manual analysis
+            "UCI_ShowWDL": True,  # Manual Analysis can show win/draw/loss chances
         }
         
         # Brilliancy Detection defaults (own config under game_analysis.brilliancy_detection)
@@ -167,7 +168,8 @@ class EngineConfigurationService:
             
         Returns:
             Dictionary with recommended default values (threads, depth, movetime,
-            and task-specific engine options such as evaluation OwnBook).
+            and task-specific engine options such as evaluation OwnBook
+            and Manual Analysis UCI_ShowWDL).
         """
         if task == TaskType.EVALUATION:
             return self.evaluation_defaults.copy()
@@ -383,6 +385,10 @@ class EngineConfigurationService:
         # Evaluation keeps OwnBook off so a depth-limited search still evaluates.
         if task == TaskType.EVALUATION and "OwnBook" in recommended:
             updated["OwnBook"] = recommended["OwnBook"]
+
+        # Manual Analysis turns WDL on when the engine can report it.
+        if task == TaskType.MANUAL_ANALYSIS and "UCI_ShowWDL" in recommended:
+            updated["UCI_ShowWDL"] = recommended["UCI_ShowWDL"]
 
         # Preserve other engine-specific options
         # (They are not overridden)

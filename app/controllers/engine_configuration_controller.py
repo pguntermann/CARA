@@ -207,6 +207,7 @@ class EngineConfigurationController(QObject):
         """Return the default value for one engine option on a task.
 
         Evaluation keeps OwnBook off so the engine searches the position.
+        Manual Analysis turns UCI_ShowWDL on when that option is recommended.
         Other options use the engine default.
         """
         name = option.get("name", "")
