@@ -93,6 +93,14 @@ class TestSummaryAccuracyCurveHover(unittest.TestCase):
         cls._app = QApplication.instance() or QApplication([])
         cls._config = ConfigLoader().load()
 
+    def _series_hover_point(self, chart: AccuracyCurveWidget, ply: int, acc: float) -> QPoint:
+        left, top, _right, bottom, graph_width, graph_height = chart._plot_rect()
+        min_acc, max_acc = chart._accuracy_range()
+        acc_range = max(max_acc - min_acc, 1.0)
+        x = int(chart._x_to_pixel(chart._x_scale.plot_x_for_ply(ply), left, graph_width))
+        y = int(chart._y_for_accuracy(acc, top, bottom, graph_height, min_acc, acc_range))
+        return QPoint(x, y)
+
     def test_hover_reports_the_nearest_move_ply(self) -> None:
         chart = AccuracyCurveWidget(self._config)
         chart.resize(420, 160)
@@ -102,11 +110,11 @@ class TestSummaryAccuracyCurveHover(unittest.TestCase):
         chart.show()
         QTest.qWaitForWindowExposed(chart)
 
-        left, top, right, bottom, graph_width, _graph_height = chart._plot_rect()
-        x = int(chart._x_to_pixel(chart._x_scale.plot_x_for_ply(2), left, graph_width))
-        y = int((top + bottom) / 2)
-        QTest.mouseMove(chart, QPoint(x, y))
+        QTest.mouseMove(chart, self._series_hover_point(chart, 1, 91.5))
         self.assertTrue(seen)
+        self.assertEqual(seen[-1], 1)
+
+        QTest.mouseMove(chart, self._series_hover_point(chart, 2, 84.0))
         self.assertEqual(seen[-1], 2)
         chart.close()
 
@@ -134,6 +142,15 @@ class TestSummaryAccuracyCurveHover(unittest.TestCase):
         self.assertFalse(
             any(label in ("White accuracy", "Black accuracy") for label, _value in evaluation_tip.details)
         )
+
+        white_tip = view._accuracy_curve_tip(1)
+        self.assertIsNotNone(white_tip)
+        assert white_tip is not None
+        self.assertEqual(white_tip.title, "1. e4")
+        self.assertEqual(white_tip.subtitle, "Best Move")
+        self.assertIn(("CPL", "12"), white_tip.details)
+        self.assertIn(("White accuracy", "91.5%"), white_tip.details)
+        self.assertIn(("Black accuracy", "84.0%"), white_tip.details)
 
         tip = view._accuracy_curve_tip(2)
         self.assertIsNotNone(tip)

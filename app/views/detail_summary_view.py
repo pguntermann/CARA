@@ -1328,25 +1328,68 @@ class AccuracyCurveWidget(QWidget):
             legend_band_height=legend_band_height,
         )
 
-    def _snap_ply_at_x(self, x: float, left: float, graph_width: float) -> Optional[int]:
-        if not self._available_plys or graph_width <= 0:
+    def _y_for_accuracy(
+        self,
+        acc: float,
+        top: float,
+        bottom: float,
+        graph_height: float,
+        min_acc: float,
+        acc_range: float,
+    ) -> float:
+        y = bottom - ((float(acc) - min_acc) / acc_range * graph_height)
+        return max(top, min(bottom, y))
+
+    @staticmethod
+    def _series_point_at_move(
+        data: List[Tuple[int, float]], move: int
+    ) -> Optional[Tuple[int, float]]:
+        for ply, acc in data:
+            if ply_to_fullmove(int(ply)) == int(move):
+                return int(ply), float(acc)
+        return None
+
+    def _snap_ply_at(
+        self,
+        x: float,
+        y: float,
+        left: float,
+        top: float,
+        bottom: float,
+        graph_width: float,
+        graph_height: float,
+    ) -> Optional[int]:
+        """Snap to the nearest full-move, then to the nearer White or Black line."""
+        if not self._available_plys or graph_width <= 0 or graph_height <= 0:
             return None
-        best: Optional[int] = None
-        best_dist = float("inf")
+        best_move: Optional[int] = None
+        best_x_dist = float("inf")
         for ply in self._available_plys:
             dist = abs(
                 self._x_to_pixel(self._x_scale.plot_x_for_ply(ply), left, graph_width) - x
             )
-            # White and Black of the same full-move share X; prefer the later ply on a tie.
-            if dist < best_dist - 1e-6 or (
-                best is not None and abs(dist - best_dist) <= 1e-6 and ply > best
-            ):
-                best_dist = dist
-                best = ply
-            elif best is None:
-                best_dist = dist
-                best = ply
-        return best
+            if dist < best_x_dist - 1e-6:
+                best_x_dist = dist
+                best_move = ply_to_fullmove(ply)
+        if best_move is None:
+            return None
+
+        min_acc, max_acc = self._accuracy_range()
+        acc_range = max(max_acc - min_acc, 1.0)
+        candidates: List[Tuple[float, int]] = []
+        for data in (self.white_data, self.black_data):
+            point = self._series_point_at_move(data, best_move)
+            if point is None:
+                continue
+            ply, acc = point
+            series_y = self._y_for_accuracy(
+                acc, top, bottom, graph_height, min_acc, acc_range
+            )
+            candidates.append((abs(series_y - y), ply))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: (item[0], -item[1]))
+        return candidates[0][1]
 
     @staticmethod
     def _accuracy_at_move(
@@ -1407,8 +1450,8 @@ class AccuracyCurveWidget(QWidget):
         if not self._navigate_to_ply_callback or not self._available_plys:
             super().mousePressEvent(event)
             return
-        left, top, right, bottom, graph_width, _ = self._plot_rect()
-        if graph_width <= 0:
+        left, top, right, bottom, graph_width, graph_height = self._plot_rect()
+        if graph_width <= 0 or graph_height <= 0:
             super().mousePressEvent(event)
             return
         x = float(event.position().x())
@@ -1416,7 +1459,7 @@ class AccuracyCurveWidget(QWidget):
         if x < left or x > right or y < top or y > bottom:
             super().mousePressEvent(event)
             return
-        ply = self._snap_ply_at_x(x, left, graph_width)
+        ply = self._snap_ply_at(x, y, left, top, bottom, graph_width, graph_height)
         if ply is None:
             super().mousePressEvent(event)
             return
@@ -1428,8 +1471,8 @@ class AccuracyCurveWidget(QWidget):
         if not self._available_plys:
             self._clear_hover()
             return
-        left, top, right, bottom, graph_width, _ = self._plot_rect()
-        if graph_width <= 0:
+        left, top, right, bottom, graph_width, graph_height = self._plot_rect()
+        if graph_width <= 0 or graph_height <= 0:
             self._clear_hover()
             return
         x = float(event.position().x())
@@ -1437,7 +1480,7 @@ class AccuracyCurveWidget(QWidget):
         if x < left or x > right or y < top or y > bottom:
             self._clear_hover()
             return
-        ply = self._snap_ply_at_x(x, left, graph_width)
+        ply = self._snap_ply_at(x, y, left, top, bottom, graph_width, graph_height)
         if ply is None:
             self._clear_hover()
             return
@@ -1608,16 +1651,14 @@ class AccuracyCurveWidget(QWidget):
             )
             if left - 1 <= hx <= right + 1:
                 radius = float(max(2, self._hover_circle_radius))
-                for data, color in (
-                    (self.black_data, self.black_line_color),
-                    (self.white_data, self.white_line_color),
-                ):
-                    hy = self._y_on_polyline(
-                        self._series_pixel_points(data, left, graph_width, _y_for_acc),
-                        hx,
-                    )
-                    if hy is None:
-                        continue
+                hover_is_white = int(self._hover_ply) % 2 == 1
+                data = self.white_data if hover_is_white else self.black_data
+                color = self.white_line_color if hover_is_white else self.black_line_color
+                hy = self._y_on_polyline(
+                    self._series_pixel_points(data, left, graph_width, _y_for_acc),
+                    hx,
+                )
+                if hy is not None:
                     painter.setPen(QPen(color, max(2, self.line_width)))
                     painter.setBrush(QBrush(self.background_color))
                     painter.drawEllipse(QPointF(hx, hy), radius, radius)
