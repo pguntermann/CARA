@@ -1,5 +1,34 @@
 # Release Notes
 
+# CARA v2.9.6 - Maintenance Release
+
+**Release Date:** 27.12.2026
+
+This release implements optional limiting of the Evaluation bar/task search depth, with the default at 25. You can override this in the **Engine Configuration** dialog under **Evaluation** → **Max Depth**. It improves the **Engine Configuration** dialog with better hover tooltips, explaining the most important settings and recommended values for the respective task. The **Player Stats** Openings section has been improved with links to the related games and **Opening Encyclopedia** entries. Additional small improvements and bug fixes (see below).
+
+## New Features
+
+- **Evaluation depth limit:** On the Evaluation tab of Engine Configuration, **Max Depth** limits how far the evaluation bar searches. The default is 25. Enter 0 to let the engine keep searching without a depth limit. When the limit is reached, the status bar reports that the engine stopped at that depth.
+- **Engine setting tooltips:** Hover a setting in Engine Configuration to see what it does and the value CARA recommends for the current task.
+- **Player Stats openings:** Click a game count to open those games in a **Search Results** tab. When an encyclopedia entry exists, an info icon beside the opening name opens that entry.
+
+## Enhancements
+
+- **Horizontal evaluation bar:** On the top or bottom, White’s advantage grows rightward from the center and Black’s advantage grows leftward. The value tooltip follows the pointer. The padding on the Scholar theme has been improved.
+- **Phase accuracy hover:** Hovering the phase accuracy graph follows the nearer White or Black line.
+- **Status bar:** Game Analysis and Bulk Analysis take priority over the status bar reporting when the Evaluation Bar is also showing.
+- **Engine defaults:** Improved UCI option defaults when adding new Engines: **Own Book** off for evaluation, so a depth-limited search still evaluates the position. **Show WDL** is turned on for Manual Analysis when the engine supports it.
+
+## Bug Fixes
+
+- **Evaluation bar:** Fixed a bug that resulted in unnecessary draw calls when the Evaluation bar was shown.
+
+## Documentation
+
+- **User manual:** Updated the Manual in accordance with this Release.
+
+---
+
 # CARA v2.9.5 - It's about time!
 
 **Release Date:** 24.12.2026
