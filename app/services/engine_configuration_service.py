@@ -90,8 +90,9 @@ class EngineConfigurationService:
         
         self.evaluation_defaults = {
             "threads": threads_value,
-            "depth": evaluation_config.get("max_depth_evaluation", 0),
-            "movetime": 0  # No movetime for evaluation
+            "depth": evaluation_config.get("max_depth_evaluation", 25),
+            "movetime": 0,  # No movetime for evaluation
+            "OwnBook": False,  # Search the position instead of playing a book move
         }
         
         # Manual Analysis defaults
@@ -105,7 +106,8 @@ class EngineConfigurationService:
         self.manual_analysis_defaults = {
             "threads": threads_value,
             "depth": 0,  # No depth for manual analysis
-            "movetime": 0  # No movetime for manual analysis
+            "movetime": 0,  # No movetime for manual analysis
+            "UCI_ShowWDL": True,  # Manual Analysis can show win/draw/loss chances
         }
         
         # Brilliancy Detection defaults (own config under game_analysis.brilliancy_detection)
@@ -165,7 +167,9 @@ class EngineConfigurationService:
             task: Task type.
             
         Returns:
-            Dictionary with recommended default values (threads, depth, movetime).
+            Dictionary with recommended default values (threads, depth, movetime,
+            and task-specific engine options such as evaluation OwnBook
+            and Manual Analysis UCI_ShowWDL).
         """
         if task == TaskType.EVALUATION:
             return self.evaluation_defaults.copy()
@@ -284,21 +288,13 @@ class EngineConfigurationService:
             ))
         
         if task == TaskType.EVALUATION:
-            # Evaluation: runs on infinite analysis (depth=0, movetime=0)
-            # Warn if user sets depth or movetime, as they will be ignored
-            if depth > 0:
-                issues.append(ValidationIssue(
-                    severity=ValidationSeverity.WARNING,
-                    parameter="depth",
-                    message=f"Evaluation engine runs on infinite analysis. Depth setting ({depth}) will be ignored. The engine will continuously analyze until the position changes.",
-                    recommended_value=0
-                ))
-            
+            # Evaluation: depth 0 means unlimited. A positive depth stops the engine
+            # when that depth is reached. Move time is not used.
             if movetime > 0:
                 issues.append(ValidationIssue(
                     severity=ValidationSeverity.WARNING,
                     parameter="movetime",
-                    message=f"Evaluation engine runs on infinite analysis. Move time setting ({movetime}ms) will be ignored. The engine will continuously analyze until the position changes.",
+                    message=f"Move time ({movetime}ms) is not used for the evaluation engine.",
                     recommended_value=0
                 ))
         
@@ -385,9 +381,17 @@ class EngineConfigurationService:
         updated["threads"] = recommended["threads"]
         updated["depth"] = recommended["depth"]
         updated["movetime"] = recommended["movetime"]
-        
-        # Preserve engine-specific options
+
+        # Evaluation keeps OwnBook off so a depth-limited search still evaluates.
+        if task == TaskType.EVALUATION and "OwnBook" in recommended:
+            updated["OwnBook"] = recommended["OwnBook"]
+
+        # Manual Analysis turns WDL on when the engine can report it.
+        if task == TaskType.MANUAL_ANALYSIS and "UCI_ShowWDL" in recommended:
+            updated["UCI_ShowWDL"] = recommended["UCI_ShowWDL"]
+
+        # Preserve other engine-specific options
         # (They are not overridden)
-        
+
         return updated
 

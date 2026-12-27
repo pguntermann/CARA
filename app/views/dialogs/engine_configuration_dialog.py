@@ -20,10 +20,11 @@ from PyQt6.QtWidgets import (
     QToolButton,
 )
 from PyQt6.QtCore import Qt, QSize, QTimer
-from PyQt6.QtGui import QFont, QFontMetrics, QIntValidator, QShowEvent, QMoveEvent, QWheelEvent, QColor
+from PyQt6.QtGui import QFont, QFontMetrics, QIntValidator, QShowEvent, QMoveEvent, QHideEvent, QWheelEvent, QColor
 from pathlib import Path
 from html import escape
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
+import os
 from app.utils.external_open import open_user_manual
 from app.utils.font_utils import resolve_font_family, scale_font_size
 from app.utils.path_display_utils import truncate_path_for_display
@@ -35,6 +36,8 @@ from app.utils.themed_icon import (
     themed_icon_from_svg,
 )
 from app.controllers.engine_configuration_controller import EngineConfigurationController
+from app.views.widgets.caret_hover_tips import CaretHoverTips
+from app.views.widgets.hover_detail_popup import HoverDetailTip
 
 
 class NoWheelComboBox(QComboBox):
@@ -58,6 +61,7 @@ class EngineConfigurationDialog(QDialog):
             parent: Parent widget.
         """
         super().__init__(parent)
+        self._caret_tips = None
         self.config = config
         self.engine_id = engine_id
         self.engine_controller = engine_controller
@@ -109,6 +113,9 @@ class EngineConfigurationDialog(QDialog):
         self.dialog_minimum_height = dialog_config.get('minimum_height')
         
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+
+        self._tip_copy = self.config["ui"]["dialogs"]["engine_configuration"]["tooltips"]
+        self._caret_tips = CaretHoverTips(self.config, self, int(self._tip_copy["wrap_width"]))
         
         self._setup_ui()
         self._apply_styling()
@@ -139,6 +146,13 @@ class EngineConfigurationDialog(QDialog):
     def moveEvent(self, event: QMoveEvent) -> None:
         """Override move event."""
         super().moveEvent(event)
+        if self._caret_tips is not None:
+            self._caret_tips.hide()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        if self._caret_tips is not None:
+            self._caret_tips.hide()
+        super().hideEvent(event)
 
     def _update_path_label_truncation(self) -> None:
         """Re-truncate path using label's actual width and font (DPI-aware)."""
@@ -164,7 +178,6 @@ class EngineConfigurationDialog(QDialog):
             self.engine_path, max_width_px=path_max_width_px, font=font
         )
         path_label.setText(path_display)
-        path_label.setToolTip(str(self.engine_path))
 
     def _setup_ui(self) -> None:
         """Setup the dialog UI."""
@@ -182,7 +195,7 @@ class EngineConfigurationDialog(QDialog):
         help_config = dialog_config.get('help', {}) if isinstance(dialog_config.get('help', {}), dict) else {}
         self.help_enabled = bool(help_config.get('enabled', True))
         self.help_manual_anchor = str(help_config.get('manual_anchor', 'adding-additional-engines'))
-        self.help_tooltip = str(help_config.get('tooltip', 'Open user manual'))
+        self.help_tooltip = self._tip_copy["help_body"]
         self.help_button_size = int(help_config.get('button_size', 22))
         self.help_column_spacing = int(help_config.get('column_spacing', 8))
         self.help_top_offset = int(help_config.get('top_offset', 0))
@@ -256,7 +269,7 @@ class EngineConfigurationDialog(QDialog):
         )
         self._engine_path_label = QLabel(path_display)
         self._engine_path_label.setWordWrap(False)
-        self._engine_path_label.setToolTip(str(self.engine_path))
+        self._caret_tips.attach(self._engine_path_label, self._path_tip)
         # Match BulkOperationsDialog db path: setFont drives point size; stylesheet is color-only (see _apply_engine_info_path_style).
         self._engine_path_label.setFont(path_font)
         self._engine_path_font = path_font
@@ -293,6 +306,7 @@ class EngineConfigurationDialog(QDialog):
         self._create_task_tab(self.TASK_MANUAL_ANALYSIS, "Manual Analysis")
         self._create_task_tab(self.TASK_BRILLIANCY_DETECTION, "Brilliancy Detection")
         
+        self.tab_widget.currentChanged.connect(lambda _index: self._caret_tips.hide())
         layout.addWidget(self.tab_widget)
         
         layout.addSpacing(self.bottom_button_top_padding)
@@ -302,7 +316,10 @@ class EngineConfigurationDialog(QDialog):
         button_layout = QHBoxLayout()
         button_layout.setSpacing(buttons_config.get('spacing', 10))
         self.reset_button = QPushButton("Reset to Defaults")
-        self.reset_button.setToolTip("Reset all engine settings to defaults")
+        self._caret_tips.attach(
+            self.reset_button,
+            HoverDetailTip(self._tip_copy["reset_title"], body=self._tip_copy["reset_body"]),
+        )
         self.reset_button.clicked.connect(self._on_reset_clicked)
         button_layout.addWidget(self.reset_button)
         button_layout.addStretch()
@@ -326,12 +343,15 @@ class EngineConfigurationDialog(QDialog):
             self.label_text_color.blue(),
         )
         self.help_button = QToolButton()
-        self.help_button.setToolTip(self.help_tooltip)
+        self._caret_tips.attach(
+            self.help_button,
+            HoverDetailTip(self._tip_copy["help_title"], body=self._tip_copy["help_body"]),
+        )
         self.help_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.help_button.setAutoRaise(True)
         self.help_button.setFixedSize(btn_size, btn_size)
         self.help_button.setIconSize(QSize(icon_size, icon_size))
-        self.help_button.setAccessibleName(self.help_tooltip)
+        self.help_button.setAccessibleName(self._tip_copy["help_title"])
         self.help_button.setIcon(themed_icon_from_svg(SVG_MENU_INFO, tint))
         self.help_button.setStyleSheet(
             f"QToolButton {{"
@@ -341,6 +361,151 @@ class EngineConfigurationDialog(QDialog):
         )
         self.help_button.clicked.connect(self._on_help_clicked)
         return self.help_button
+
+    def _path_tip(self) -> HoverDetailTip:
+        body = f"{self._tip_copy['engine_path_body']} {self.engine_path}"
+        return HoverDetailTip(self._tip_copy["engine_path_title"], body=body)
+
+    def _attach_common_parameter_tips(
+        self,
+        task: str,
+        threads_label: QLabel,
+        threads_edit: QLineEdit,
+        depth_label: QLabel,
+        depth_edit: QLineEdit,
+        movetime_label: QLabel,
+        movetime_edit: QLineEdit,
+    ) -> None:
+        threads_tip = self._threads_tip(task)
+        depth_tip = self._depth_tip(task)
+        movetime_tip = self._movetime_tip(task)
+        for widget in (threads_label, threads_edit):
+            self._caret_tips.attach(widget, threads_tip)
+        for widget in (depth_label, depth_edit):
+            self._caret_tips.attach(widget, depth_tip)
+        for widget in (movetime_label, movetime_edit):
+            self._caret_tips.attach(widget, movetime_tip)
+        return threads_tip, depth_tip, movetime_tip
+
+    def _threads_tip_body(self, task: str) -> str:
+        if task == self.TASK_EVALUATION:
+            return self._tip_copy["evaluation_threads_body"]
+        return self._tip_copy["threads_body"]
+
+    def _depth_tip_body(self, task: str) -> str:
+        if task == self.TASK_EVALUATION:
+            return self._tip_copy["evaluation_depth_body"]
+        if task == self.TASK_MANUAL_ANALYSIS:
+            return self._tip_copy["manual_depth_body"]
+        if task == self.TASK_GAME_ANALYSIS:
+            return self._tip_copy["game_analysis_depth_body"]
+        if task == self.TASK_BRILLIANCY_DETECTION:
+            return self._tip_copy["brilliancy_depth_body"]
+        raise ValueError(f"Unknown engine task: {task}")
+
+    def _movetime_tip_body(self, task: str) -> str:
+        if task == self.TASK_EVALUATION:
+            return self._tip_copy["evaluation_movetime_body"]
+        if task == self.TASK_MANUAL_ANALYSIS:
+            return self._tip_copy["manual_movetime_body"]
+        return self._tip_copy["movetime_body"]
+
+    def _threads_tip(self, task: str) -> HoverDetailTip:
+        recommended = str(self.controller.get_recommended_defaults(task)["threads"])
+        extra: List[Tuple[str, str]] = []
+        cpu_count = os.cpu_count()
+        if cpu_count:
+            extra.append(
+                (
+                    self._tip_copy["detail_range_label"],
+                    self._tip_copy["threads_range"].format(cpu_count=cpu_count),
+                )
+            )
+        return HoverDetailTip(
+            self._tip_copy["threads_title"],
+            details=self._setting_details(task, recommended, extra),
+            body=self._threads_tip_body(task),
+        )
+
+    def _depth_tip(self, task: str) -> HoverDetailTip:
+        recommended = str(self.controller.get_recommended_defaults(task)["depth"])
+        return HoverDetailTip(
+            self._tip_copy["depth_title"],
+            details=self._setting_details(task, recommended),
+            body=self._depth_tip_body(task),
+        )
+
+    def _movetime_tip(self, task: str) -> HoverDetailTip:
+        movetime = self.controller.get_recommended_defaults(task)["movetime"]
+        recommended = self._tip_copy["movetime_ms"].format(movetime=movetime)
+        return HoverDetailTip(
+            self._tip_copy["movetime_title"],
+            details=self._setting_details(task, recommended),
+            body=self._movetime_tip_body(task),
+        )
+
+    def _setting_details(
+        self,
+        task: str,
+        recommended: str,
+        extra: Optional[List[Tuple[str, str]]] = None,
+    ) -> Tuple[Tuple[str, str], ...]:
+        rows = [
+            (self._tip_copy["detail_task_label"], self._tip_copy["task_names"][task]),
+            (self._tip_copy["detail_recommended_label"], recommended),
+        ]
+        if extra:
+            rows.extend(extra)
+        return tuple(rows)
+
+    def _option_tip(self, task: str, option: Dict[str, Any]) -> HoverDetailTip:
+        name = str(option["name"])
+        known = self._tip_copy["options"].get(name)
+        if known is not None:
+            title = known["title"]
+            body = known["body"]
+        else:
+            title = name
+            body = self._tip_copy[f"option_{option['type']}_body"]
+        recommended = self._option_guidance(task, name, option.get("default"))
+        extra: List[Tuple[str, str]] = []
+        option_min = option.get("min")
+        option_max = option.get("max")
+        if option_min is not None and option_max is not None:
+            extra.append(
+                (
+                    self._tip_copy["detail_allowed_label"],
+                    self._tip_copy["option_range"].format(minimum=option_min, maximum=option_max),
+                )
+            )
+        option_default = option.get("default")
+        if option_default is not None:
+            extra.append(
+                (
+                    self._tip_copy["detail_default_label"],
+                    self._tip_copy["option_default"].format(default=option_default),
+                )
+            )
+        return HoverDetailTip(
+            title,
+            details=self._setting_details(task, recommended, extra),
+            body=body,
+        )
+
+    def _option_guidance(self, task: str, name: str, option_default: Any) -> str:
+        guidance = self._tip_copy["option_guidance"].get(name)
+        recommended = None
+        if guidance is not None:
+            if "tasks" in guidance and task in guidance["tasks"]:
+                recommended = str(guidance["tasks"][task])
+            elif "recommended" in guidance:
+                recommended = str(guidance["recommended"])
+        if recommended is None:
+            if option_default is not None:
+                recommended = self._tip_copy["option_default"].format(default=option_default)
+            else:
+                recommended = self._tip_copy["recommended_fallback"]
+        return recommended
 
     def _on_help_clicked(self) -> None:
         open_user_manual(
@@ -416,7 +581,6 @@ class EngineConfigurationDialog(QDialog):
         threads_edit = QLineEdit()
         threads_edit.setText(str(threads_value))
         threads_edit.setValidator(QIntValidator(1, 512))
-        threads_edit.setToolTip("Number of threads for engine analysis (1-512)")
         threads_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         threads_col = QVBoxLayout()
         threads_col.setSpacing(4)
@@ -431,7 +595,6 @@ class EngineConfigurationDialog(QDialog):
         depth_edit = QLineEdit()
         depth_edit.setText(str(depth_value))
         depth_edit.setValidator(QIntValidator(0, 100))
-        depth_edit.setToolTip("Maximum search depth")
         depth_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         depth_col = QVBoxLayout()
         depth_col.setSpacing(4)
@@ -446,7 +609,6 @@ class EngineConfigurationDialog(QDialog):
         movetime_edit = QLineEdit()
         movetime_edit.setText(str(movetime_value))
         movetime_edit.setValidator(QIntValidator(0, 3600000))  # 1 hour max
-        movetime_edit.setToolTip("Maximum time per move (ply) in milliseconds")
         movetime_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         movetime_col = QVBoxLayout()
         movetime_col.setSpacing(4)
@@ -456,26 +618,36 @@ class EngineConfigurationDialog(QDialog):
         self.task_widgets[task]["movetime"] = movetime_edit
         
         # Disable depth and movetime inputs based on task requirements
-        # Evaluation: both depth and movetime are ignored (infinite analysis)
+        # Evaluation: depth is optional (0 = unlimited); movetime is ignored
         # Manual Analysis: both depth and movetime are ignored (continuous analysis)
         # Game Analysis: depth is ignored, movetime is used
         # Brilliancy Detection: depth is ignored (shallow depths from config), movetime is used
-        if task == self.TASK_EVALUATION or task == self.TASK_MANUAL_ANALYSIS:
-            # Disable both depth and movetime for Evaluation and Manual Analysis
+        if task == self.TASK_MANUAL_ANALYSIS:
             depth_edit.setEnabled(False)
-            depth_edit.setToolTip("Depth is not used for this task type (infinite/continuous analysis)")
             depth_label.setEnabled(False)
             movetime_edit.setEnabled(False)
-            movetime_edit.setToolTip("Move time is not used for this task type (infinite/continuous analysis)")
+            movetime_label.setEnabled(False)
+        elif task == self.TASK_EVALUATION:
+            depth_edit.setEnabled(True)
+            depth_label.setEnabled(True)
+            movetime_edit.setEnabled(False)
             movetime_label.setEnabled(False)
         elif task == self.TASK_GAME_ANALYSIS or task == self.TASK_BRILLIANCY_DETECTION:
             # Disable depth only (movetime is used for Game Analysis and Brilliancy Detection)
             depth_edit.setEnabled(False)
-            depth_edit.setToolTip("Depth is not used for this task type (move time / shallow depths from config)")
             depth_label.setEnabled(False)
             movetime_edit.setEnabled(True)
-            movetime_edit.setToolTip("Maximum time per move (ply) in milliseconds")
             movetime_label.setEnabled(True)
+
+        common_tips = self._attach_common_parameter_tips(
+            task,
+            threads_label,
+            threads_edit,
+            depth_label,
+            depth_edit,
+            movetime_label,
+            movetime_edit,
+        )
         
         # Wrap columns into widgets so the outer layout can size them evenly.
         threads_widget = QWidget()
@@ -484,6 +656,9 @@ class EngineConfigurationDialog(QDialog):
         depth_widget.setLayout(depth_col)
         movetime_widget = QWidget()
         movetime_widget.setLayout(movetime_col)
+        self._caret_tips.attach(threads_widget, common_tips[0])
+        self._caret_tips.attach(depth_widget, common_tips[1])
+        self._caret_tips.attach(movetime_widget, common_tips[2])
         
         common_layout.addWidget(threads_widget, 1)
         common_layout.addWidget(depth_widget, 1)
@@ -516,12 +691,18 @@ class EngineConfigurationDialog(QDialog):
             copy_layout_spacing = tabs_layout_config.get('copy_layout_spacing', 10)
             copy_paste_layout.setSpacing(copy_layout_spacing)
             copy_btn = QPushButton()
-            copy_btn.setToolTip("Copy engine-specific parameters from this task to paste into another task")
+            self._caret_tips.attach(
+                copy_btn,
+                HoverDetailTip(self._tip_copy["copy_title"], body=self._tip_copy["copy_body"]),
+            )
             copy_btn.setAccessibleName("Copy")
             copy_btn.clicked.connect(lambda checked, t=task: self._copy_engine_params(t))
             copy_paste_layout.addWidget(copy_btn)
             paste_btn = QPushButton()
-            paste_btn.setToolTip("Paste engine-specific parameters copied from another task")
+            self._caret_tips.attach(
+                paste_btn,
+                HoverDetailTip(self._tip_copy["paste_title"], body=self._tip_copy["paste_body"]),
+            )
             paste_btn.setAccessibleName("Paste")
             paste_btn.clicked.connect(lambda checked, t=task: self._paste_engine_params(t))
             paste_btn.setEnabled(False)
@@ -609,7 +790,10 @@ class EngineConfigurationDialog(QDialog):
                     continue
                 
                 # Get saved value for this option (if available)
-                saved_value = saved_params.get(option_name, option_default)
+                if option_name in saved_params:
+                    saved_value = saved_params[option_name]
+                else:
+                    saved_value = self.controller.default_engine_option_value(task, option)
                 
                 # Create appropriate widget based on option type
                 widget = self._create_option_widget(option_type, saved_value, option_min, option_max, option_var)
@@ -618,6 +802,13 @@ class EngineConfigurationDialog(QDialog):
                     # Store value widget (inner QCheckBox when wrapped) for state read/write
                     stored = getattr(widget, "_engine_option_checkbox", widget)
                     self.task_widgets[task][f"engine_option_{option_name}"] = stored
+                    tip = self._option_tip(task, option)
+                    self._caret_tips.attach(widget, tip)
+                    if stored is not widget:
+                        self._caret_tips.attach(stored, tip)
+                    field_label = scroll_layout.labelForField(widget)
+                    if field_label is not None:
+                        self._caret_tips.attach(field_label, tip)
             
             scroll_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             scroll.setWidget(scroll_widget)

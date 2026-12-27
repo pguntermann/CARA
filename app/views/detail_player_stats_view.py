@@ -25,6 +25,7 @@ from PyQt6.QtCore import (
     QPoint,
     QPointF,
     QVariantAnimation,
+    pyqtSignal,
 )
 from PyQt6.QtGui import (
     QPainter,
@@ -41,7 +42,16 @@ from PyQt6.QtGui import (
 )
 from app.controllers.regex_editor_controller import RegexEditorController
 from app.services.database_search_service import DatabaseSearchService
-from app.utils.themed_icon import themed_icon_from_svg, SVG_REGEX, SVG_ZOOM_IN, SVG_ZOOM_OUT
+from app.utils.themed_icon import (
+    themed_icon_from_svg,
+    SVG_REGEX,
+    SVG_ZOOM_IN,
+    SVG_ZOOM_OUT,
+    SVG_MENU_INFO,
+)
+from app.services.opening_encyclopedia_service import OpeningEncyclopediaService
+from app.views.dialogs.opening_encyclopedia_dialog import OpeningEncyclopediaDialog
+from app.views.widgets.caret_hover_tips import CaretHoverTips
 from app.views.dialogs.regex_editor_dialog import edit_regex
 from app.views.style.line_edit import generate_line_edit_stylesheet
 from app.views.widgets.regex_syntax import RegexPatternLine, regex_token_colors
@@ -55,6 +65,17 @@ from app.controllers.game_controller import GameController
 from app.utils.font_utils import resolve_font_family, scale_font_size
 from app.services.player_stats_service import merged_player_stats_time_series_chart_cfg
 from app.views.widgets.hover_detail_popup import HoverDetailPopup, HoverDetailTip
+
+
+class _OpeningGamesLink(QLabel):
+    """Clickable game count that opens the matching games in Search Results."""
+
+    clicked = pyqtSignal()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
 from app.views.widgets.kpi_explain_popup import (
     HoverableKpiValueLabel,
     KpiExplainPopup,
@@ -6956,6 +6977,13 @@ class DetailPlayerStatsView(QWidget):
         self._openings_widget = widget
         self._openings_items = []
         self._openings_grids = []
+        openings_copy = self.config["ui"]["panels"]["detail"]["player_stats"]["openings"]
+        self._openings_tips = CaretHoverTips(
+            self.config,
+            widget,
+            int(openings_copy["tooltip_wrap_width"]),
+        )
+        self._opening_encyclopedia = OpeningEncyclopediaService.get_instance(self.config)
         
         # Get grid config for column widths
         ui_config = self.config.get('ui', {})
@@ -7022,16 +7050,46 @@ class DetailPlayerStatsView(QWidget):
                     "border: none; background: transparent;"
                 )
                 name_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-                name_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+                name_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
                 name_label.setMinimumWidth(0)
 
-                games_label = QLabel(games_text)
+                name_row = QWidget()
+                name_row.setStyleSheet("background: transparent; border: none;")
+                name_layout = QHBoxLayout(name_row)
+                name_layout.setContentsMargins(0, 0, 0, 0)
+                name_layout.setSpacing(int(openings_copy["name_icon_spacing"]))
+                name_layout.addWidget(name_label, 0)
+                encyclopedia_btn = self._opening_encyclopedia_button(
+                    eco,
+                    full_name,
+                    text_color,
+                    openings_copy,
+                )
+                if encyclopedia_btn is not None:
+                    name_layout.addWidget(encyclopedia_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+                name_layout.addStretch(1)
+
+                link_color = openings_copy["link_color"]
+                games_label = _OpeningGamesLink(games_text)
                 games_label.setFont(value_font)
                 games_label.setStyleSheet(
-                    f"color: rgb({text_color.red()}, {text_color.green()}, {text_color.blue()}); "
-                    "border: none; background: transparent;"
+                    f"color: rgb({int(link_color[0])}, {int(link_color[1])}, {int(link_color[2])}); "
+                    "border: none; background: transparent; text-decoration: underline;"
                 )
                 games_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                games_label.setCursor(Qt.CursorShape.PointingHandCursor)
+                games_label.clicked.connect(
+                    lambda checked_eco=eco, checked_name=opening_name: self._on_opening_summary_games_clicked(
+                        checked_eco, checked_name
+                    )
+                )
+                self._openings_tips.attach(
+                    games_label,
+                    HoverDetailTip(
+                        openings_copy["games_tooltip_title"],
+                        body=openings_copy["games_tooltip_body"],
+                    ),
+                )
 
                 cpl_label: Optional[QLabel] = None
                 if show_cpl:
@@ -7044,7 +7102,7 @@ class DetailPlayerStatsView(QWidget):
                     cpl_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
                 grid.addWidget(eco_label, row_idx, 0)
-                grid.addWidget(name_label, row_idx, 1)
+                grid.addWidget(name_row, row_idx, 1)
                 grid.addWidget(games_label, row_idx, 2)
                 if cpl_label is not None:
                     grid.addWidget(cpl_label, row_idx, 3)
@@ -7054,6 +7112,7 @@ class DetailPlayerStatsView(QWidget):
                     {
                         "eco_label": eco_label,
                         "name_label": name_label,
+                        "encyclopedia_btn": encyclopedia_btn,
                         "games_label": games_label,
                         "cpl_label": cpl_label,
                         "full_name": full_name,
@@ -7095,6 +7154,60 @@ class DetailPlayerStatsView(QWidget):
         QTimer.singleShot(0, self._update_openings_visibility)
 
         return widget
+
+    def _opening_encyclopedia_button(
+        self,
+        eco: str,
+        opening_name: str,
+        text_color: QColor,
+        openings_copy: Dict[str, Any],
+    ) -> Optional[QToolButton]:
+        if not opening_name or not self._opening_encyclopedia.available:
+            return None
+        if not self._opening_encyclopedia.has_entry(opening_name, eco):
+            return None
+        button_size = int(openings_copy["encyclopedia_button_size"])
+        icon_size = int(openings_copy["encyclopedia_icon_size"])
+        button = QToolButton()
+        button.setAutoRaise(True)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setFixedSize(button_size, button_size)
+        button.setIconSize(QSize(icon_size, icon_size))
+        tint = (text_color.red(), text_color.green(), text_color.blue())
+        button.setIcon(themed_icon_from_svg(SVG_MENU_INFO, tint))
+        button.setStyleSheet(
+            "QToolButton { background: transparent; border: none; padding: 0px; }"
+        )
+        button.clicked.connect(
+            lambda checked=False, name=opening_name, code=eco: self._open_opening_encyclopedia(name, code)
+        )
+        self._openings_tips.attach(
+            button,
+            HoverDetailTip(
+                openings_copy["encyclopedia_tooltip_title"],
+                body=openings_copy["encyclopedia_tooltip_body"],
+            ),
+        )
+        return button
+
+    def _open_opening_encyclopedia(self, opening_name: str, eco: str) -> None:
+        entry = self._opening_encyclopedia.lookup(opening_name, eco)
+        if entry is None:
+            return
+        OpeningEncyclopediaDialog.show_entry(
+            self.config,
+            entry,
+            self._opening_encyclopedia,
+            parent=self.window(),
+        )
+
+    def _on_opening_summary_games_clicked(self, eco: str, opening_name: Optional[str]) -> None:
+        if self._stats_controller is None:
+            return
+        games_with_sources = self._stats_controller.get_opening_summary_games_with_sources(
+            eco, opening_name
+        )
+        self._open_games_in_search_results_tab(games_with_sources)
     
     def _create_repeated_position_errors_widget(
         self,
@@ -8224,6 +8337,13 @@ class DetailPlayerStatsView(QWidget):
                 min_name_width = openings_config.get('min_value_width', 150)
                 # Reserve some space for ECO and numeric columns (~140px as heuristic)
                 reserved_for_other = label_column_width + margins_width + 140
+                encyclopedia_btn = item_data.get("encyclopedia_btn")
+                if encyclopedia_btn is not None:
+                    reserved_for_other += int(
+                        self.config["ui"]["panels"]["detail"]["player_stats"]["openings"][
+                            "encyclopedia_button_size"
+                        ]
+                    )
                 max_name_width = max(min_name_width, inner_w - reserved_for_other)
 
                 metrics = QFontMetrics(name_label.font())

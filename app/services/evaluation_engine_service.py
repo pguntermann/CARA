@@ -14,6 +14,7 @@ class EvaluationEngineThread(QThread):
     
     score_update = pyqtSignal(float, bool, int, int, int, int, str)  # centipawns, is_mate, mate_moves, depth, nps, hashfull (-1 for not available), pv (empty string for not available)
     error_occurred = pyqtSignal(str)  # error_message
+    depth_limit_reached = pyqtSignal(int)  # depth reached when a max-depth search finishes
     
     def __init__(self, engine_path: Path, max_depth: int = 40, update_interval_ms: int = 100, 
                  max_threads: Optional[int] = None, engine_options: Optional[Dict[str, Any]] = None, 
@@ -53,6 +54,9 @@ class EvaluationEngineThread(QThread):
         self._current_hashfull: int = -1
         self._current_pv: str = ""
         self._max_pv_moves: int = 5
+        self._search_active = False
+        self._discard_next_bestmove = False
+        self._stopped_at_max_depth = False
     
     def start_evaluation(self, fen: str) -> None:
         """Start evaluation for a position.
@@ -139,18 +143,18 @@ class EvaluationEngineThread(QThread):
             
             # Check if position is the same as last sent position
             if fen == self._last_sent_fen:
-                # Same position - only send go infinite if we haven't sent it yet
-                if not self._go_sent_after_position:
-                    # Use infinite search (depth=0) for continuous evaluation
-                    if not self.uci.start_search(depth=0, movetime=self.movetime):
-                        self.error_occurred.emit("Failed to start search")
+                # Same position - only start a search if one is not already running
+                # and this position has not already finished at the max depth.
+                if not self._go_sent_after_position and not self._stopped_at_max_depth:
+                    if not self._begin_search():
                         return
-                    self._go_sent_after_position = True
-                # No need to update current_fen or reset tracking - position hasn't changed
                 return
             
-            # Different position - send stop, then position, then go infinite
-            # Stop current search
+            # Different position - stop the current search, then analyze the new position.
+            # Navigation does not wait for a max-depth search to finish.
+            if self._search_active:
+                self._discard_next_bestmove = True
+                self._search_active = False
             self.uci.stop_search()
             
             # Small delay to allow engine to process stop command
@@ -166,13 +170,8 @@ class EvaluationEngineThread(QThread):
             self.current_fen = fen
             self._go_sent_after_position = False  # Reset flag for new position
             
-            # Start new search with infinite depth for continuous evaluation
-            # depth=0 means infinite search (engine will keep analyzing until stopped)
-            if not self.uci.start_search(depth=0, movetime=self.movetime):
-                self.error_occurred.emit("Failed to start search")
+            if not self._begin_search():
                 return
-            
-            self._go_sent_after_position = True
             
             # Reset depth and score tracking for new position
             self._current_depth = 0
@@ -246,13 +245,8 @@ class EvaluationEngineThread(QThread):
                 self._last_sent_fen = self.current_fen
                 self._go_sent_after_position = False
                 
-                # Start infinite search for continuous evaluation
-                # depth=0 means infinite search (engine will keep analyzing until stopped)
-                if not self.uci.start_search(depth=0, movetime=self.movetime):
-                    self.error_occurred.emit("Failed to start search")
+                if not self._begin_search():
                     return
-                
-                self._go_sent_after_position = True
             
             self.running = True
             
@@ -371,13 +365,7 @@ class EvaluationEngineThread(QThread):
                                 self._pending_update = None
                 
                 elif line.startswith("bestmove"):
-                    # Search completed (usually after stop command or if movetime was set)
-                    # For continuous evaluation with infinite search, we should never get here
-                    # unless we sent stop or movetime expired
-                    # If we get bestmove, it means the search stopped - don't restart automatically
-                    # Position updates will handle restarting the search when needed
-                    # Just continue reading - position updates will restart search if needed
-                    pass
+                    self._handle_bestmove()
             
         except Exception as e:
             self.error_occurred.emit(f"Engine communication error: {str(e)}")
@@ -387,6 +375,74 @@ class EvaluationEngineThread(QThread):
             if self.uci:
                 self.uci.cleanup()
     
+    def _begin_search(self) -> bool:
+        """Start a search for the current position.
+
+        Depth 0 keeps the search unlimited. A positive max depth stops the engine
+        when that depth is reached. The caller starts a new search when the
+        position changes.
+        """
+        if not self.uci or not self.uci.is_process_alive():
+            return False
+        if not self.uci.start_search(depth=self.max_depth, movetime=self.movetime):
+            self.error_occurred.emit("Failed to start search")
+            return False
+        self._go_sent_after_position = True
+        self._search_active = True
+        self._stopped_at_max_depth = False
+        return True
+
+    def _handle_bestmove(self) -> None:
+        """Handle search completion.
+
+        A bestmove caused by stopping the previous search is ignored. A bestmove
+        from a max-depth search marks the engine as stopped until the position
+        changes. Unlimited searches keep running until the position changes.
+        """
+        if self._discard_next_bestmove:
+            self._discard_next_bestmove = False
+            return
+        if not self._search_active or self.max_depth <= 0:
+            return
+        self._search_active = False
+        self._stopped_at_max_depth = True
+        self._flush_pending_update()
+        # Make sure the engine is idle. A finished depth search should already
+        # have stopped, and stop is ignored when no search is running.
+        if self.uci and self.uci.is_process_alive():
+            self.uci.stop_search()
+        reached_depth = self._current_depth if self._current_depth > 0 else self.max_depth
+        self.depth_limit_reached.emit(reached_depth)
+
+    def restart_search(self) -> None:
+        """Stop the current search and start again for the current position.
+
+        Used when the evaluation depth limit changes while the bar is showing
+        the same position.
+        """
+        if not self.uci or not self.uci.is_process_alive() or not self.current_fen:
+            return
+        if self._search_active:
+            self._discard_next_bestmove = True
+            self._search_active = False
+            self.uci.stop_search()
+        self._stopped_at_max_depth = False
+        self._go_sent_after_position = False
+        self._current_depth = 0
+        self._best_score = None
+        self._pending_update = None
+        self._last_update_time = 0.0
+        self._begin_search()
+
+    def _flush_pending_update(self) -> None:
+        """Emit a throttled evaluation update immediately, if one is waiting."""
+        if self._pending_update is None:
+            return
+        centipawns, is_mate, mate_moves, depth, nps, hashfull, pv = self._pending_update
+        self.score_update.emit(centipawns, is_mate, mate_moves, depth, nps, hashfull, pv)
+        self._last_update_time = time.time() * 1000.0
+        self._pending_update = None
+
     def _parse_depth(self, line: str) -> Optional[int]:
         """Parse depth from info line.
         
@@ -538,6 +594,7 @@ class EvaluationEngineService(QObject):
     
     evaluation_update = pyqtSignal(float, bool, int, int, int, int, str)  # centipawns, is_mate, mate_moves, depth, nps, hashfull (-1 for not available), pv (empty string for not available)
     error_occurred = pyqtSignal(str)  # error_message
+    depth_limit_reached = pyqtSignal(int)
     
     def __init__(self, config: Dict[str, Any]) -> None:
         """Initialize evaluation engine service.
@@ -550,7 +607,7 @@ class EvaluationEngineService(QObject):
         self.evaluation_thread: Optional[EvaluationEngineThread] = None
         self.current_engine_path: Optional[Path] = None
         eval_bar_config = config.get("ui", {}).get("panels", {}).get("main", {}).get("board", {}).get("evaluation_bar", {})
-        self.max_depth = eval_bar_config.get("max_depth_evaluation", 40)
+        self.max_depth = eval_bar_config.get("max_depth_evaluation", 25)
         self.update_interval_ms = eval_bar_config.get("update_interval_ms", 100)  # Default 100ms = 10 updates/sec
         max_threads_value = eval_bar_config.get("max_threads", None)
         # JSON null loads as Python None, so check for None and convert to int otherwise
@@ -566,8 +623,13 @@ class EvaluationEngineService(QObject):
         Returns:
             True if evaluation started, False otherwise.
         """
+        task_params = self._evaluation_task_parameters(engine_path)
+        max_depth = int(task_params.get("depth", self.max_depth))
+
         # Check if thread already exists and is running with the same engine
         if self.evaluation_thread and self.current_engine_path == engine_path:
+            self.evaluation_thread.max_depth = max_depth
+            self.max_depth = max_depth
             # First check if thread is suspended - if so, resume it
             if hasattr(self.evaluation_thread, '_suspended') and self.evaluation_thread._suspended:
                 # Thread is suspended - check if process is still alive
@@ -618,24 +680,17 @@ class EvaluationEngineService(QObject):
         # Stop existing evaluation if running (different engine or thread not valid)
         self.stop_evaluation()
         
-        # Get task-specific parameters for this engine (with fallback to config.json)
-        from app.services.engine_parameters_service import EngineParametersService
-        task_params = EngineParametersService.get_task_parameters_for_engine(
-            engine_path,
-            "evaluation",
-            self.config
-        )
-        
         # Use task-specific parameters if available, otherwise use config.json defaults
-        max_depth = task_params.get("depth", self.max_depth)
         max_threads = task_params.get("threads", self.max_threads)
         movetime = task_params.get("movetime", 0)
+        self.max_depth = max_depth
         
         # Extract engine-specific options (all keys except common parameters)
         engine_options = {}
         for key, value in task_params.items():
             if key not in ["threads", "depth", "movetime"]:
                 engine_options[key] = value
+        engine_options = self._with_evaluation_ownbook_default(engine_path, engine_options)
         
         # Create and start new evaluation thread
         self.current_engine_path = engine_path
@@ -644,6 +699,7 @@ class EvaluationEngineService(QObject):
         self.evaluation_thread.setParent(self)
         self.evaluation_thread.score_update.connect(self.evaluation_update.emit)
         self.evaluation_thread.error_occurred.connect(self.error_occurred.emit)
+        self.evaluation_thread.depth_limit_reached.connect(self.depth_limit_reached.emit)
         self.evaluation_thread.start_evaluation(fen)
         
         # Log evaluation engine started
@@ -738,6 +794,46 @@ class EvaluationEngineService(QObject):
         return (self.evaluation_thread.uci.is_process_alive() and 
                 self.evaluation_thread.uci.is_initialized())
     
+    def _evaluation_task_parameters(self, engine_path: Path) -> Dict[str, Any]:
+        """Load evaluation task parameters for an engine."""
+        from app.services.engine_parameters_service import EngineParametersService
+        return EngineParametersService.get_task_parameters_for_engine(
+            engine_path,
+            "evaluation",
+            self.config,
+        )
+
+    def _with_evaluation_ownbook_default(
+        self,
+        engine_path: Path,
+        engine_options: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Keep evaluation OwnBook off unless the saved settings turn it on.
+
+        A book reply can finish a depth-limited search immediately and leave
+        the evaluation bar without a searched score.
+        """
+        if "OwnBook" in engine_options:
+            return engine_options
+        from app.services.engine_parameters_service import EngineParametersService
+        options = EngineParametersService.get_instance().get_engine_options(str(engine_path))
+        if options and not any(option.get("name") == "OwnBook" for option in options):
+            return engine_options
+        updated = dict(engine_options)
+        updated["OwnBook"] = False
+        return updated
+
+    def restart_with_current_depth(self, engine_path: Path) -> None:
+        """Reload the evaluation depth and search the current position again."""
+        if not self.evaluation_thread or self.current_engine_path != engine_path:
+            return
+        task_params = self._evaluation_task_parameters(engine_path)
+        max_depth = int(task_params.get("depth", self.max_depth))
+        self.max_depth = max_depth
+        self.evaluation_thread.max_depth = max_depth
+        if self.evaluation_thread.running and not self.evaluation_thread._suspended:
+            self.evaluation_thread.restart_search()
+
     def set_max_depth(self, max_depth: int) -> None:
         """Set maximum evaluation depth.
         

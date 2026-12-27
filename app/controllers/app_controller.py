@@ -111,6 +111,7 @@ class AppController:
             self.move_classification_controller.get_classification_model(),  # Pass classification model
             self.database_controller  # Pass DatabaseController to mark databases as unsaved
         )
+        self.evaluation_controller.set_game_analysis_controller(self.game_analysis_controller)
         
         # Initialize bulk operations controller (tags, replace, clean, smart update)
         self.bulk_operations_controller = BulkOperationsController(
@@ -128,6 +129,7 @@ class AppController:
             self.game_analysis_controller,
             self.database_controller
         )
+        self.evaluation_controller.set_bulk_analysis_controller(self.bulk_analysis_controller)
         
         # Initialize deduplication controller (depends on database controller and game controller)
         self.deduplication_controller = DeduplicationController(

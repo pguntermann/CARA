@@ -1271,6 +1271,22 @@ class PlayerStatsController(QObject):
         
         return results_with_ref
 
+    def get_opening_summary_games_with_sources(
+        self,
+        eco: str,
+        opening_name: Optional[str],
+    ) -> List[Tuple["GameData", str]]:
+        """Return analyzed games for one Openings summary row, with source names."""
+        stats = self.current_stats
+        if stats is None:
+            return []
+        indices = stats.opening_games.get((eco, opening_name), [])
+        games = []
+        for index in indices:
+            if 0 <= index < len(self._current_analyzed_games):
+                games.append(self._current_analyzed_games[index])
+        return self._map_games_to_sources(games)
+
     def get_games_for_endgame_filter(
         self,
         raw_type: Optional[str] = None,

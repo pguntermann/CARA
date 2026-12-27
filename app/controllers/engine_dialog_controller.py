@@ -209,10 +209,16 @@ class EngineDialogController(QObject):
             
             # Get recommended defaults for each task
             config_service = EngineConfigurationService(self.config)
+            evaluation_defaults = config_service.get_recommended_defaults(TaskType.EVALUATION)
+            if not any(option.get("name") == "OwnBook" for option in options):
+                evaluation_defaults.pop("OwnBook", None)
+            manual_analysis_defaults = config_service.get_recommended_defaults(TaskType.MANUAL_ANALYSIS)
+            if not any(option.get("name") == "UCI_ShowWDL" for option in options):
+                manual_analysis_defaults.pop("UCI_ShowWDL", None)
             tasks_parameters = {
-                "evaluation": config_service.get_recommended_defaults(TaskType.EVALUATION),
+                "evaluation": evaluation_defaults,
                 "game_analysis": config_service.get_recommended_defaults(TaskType.GAME_ANALYSIS),
-                "manual_analysis": config_service.get_recommended_defaults(TaskType.MANUAL_ANALYSIS)
+                "manual_analysis": manual_analysis_defaults
             }
             
             # Set task parameters in memory (without saving)

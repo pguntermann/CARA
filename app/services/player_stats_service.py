@@ -1048,6 +1048,8 @@ class AggregatedPlayerStats:
     top_openings: List[Tuple[str, Optional[str], int]]  # List of (ECO, opening_name, count) tuples
     worst_accuracy_openings: List[Tuple[str, Optional[str], float, int]]  # List of (ECO, opening_name, avg_cpl, count) tuples
     best_accuracy_openings: List[Tuple[str, Optional[str], float, int]]  # List of (ECO, opening_name, avg_cpl, count) tuples
+    # Analyzed-game indices for each opening key, in aggregation order.
+    opening_games: Dict[Tuple[str, Optional[str]], List[int]]
     # Additional aggregate accuracy / CPL / Top3 Move % information across games
     min_accuracy: float
     max_accuracy: float
@@ -1357,6 +1359,7 @@ class PlayerStatsService:
         
         opening_counter = Counter()
         opening_cpl_data: Dict[Tuple[str, Optional[str]], List[float]] = {}
+        opening_games: Dict[Tuple[str, Optional[str]], List[int]] = {}
         # raw_type -> [(endgame_phase_accuracy, is_white, game_accuracy), ...]
         endgame_type_data: Dict[str, List[Tuple[float, bool, float]]] = {}
         
@@ -1490,6 +1493,7 @@ class PlayerStatsService:
             
             # Track opening usage and CPL
             opening_counter[opening_key] += 1
+            opening_games.setdefault(opening_key, []).append(int(result["index"]))
             if opening_avg_cpl is not None:
                 if opening_key not in opening_cpl_data:
                     opening_cpl_data[opening_key] = []
@@ -1792,6 +1796,7 @@ class PlayerStatsService:
             top_openings=top_openings_list,
             worst_accuracy_openings=worst_openings_list,
             best_accuracy_openings=best_openings_list,
+            opening_games=opening_games,
             min_accuracy=min_accuracy,
             max_accuracy=max_accuracy,
             min_acpl=min_acpl,

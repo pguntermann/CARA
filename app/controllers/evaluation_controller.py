@@ -29,6 +29,8 @@ class EvaluationController:
         self.config = config
         self.engine_controller = engine_controller
         self.manual_analysis_controller = manual_analysis_controller
+        self.game_analysis_controller = None
+        self.bulk_analysis_controller = None
         
         # Initialize evaluation model
         self.evaluation_model = EvaluationModel()
@@ -39,14 +41,14 @@ class EvaluationController:
         # Get progress service for status updates
         self.progress_service = ProgressService.get_instance()
         
-        # Get max depth for progress calculation
-        # Note: max_depth_evaluation is now 0 (infinite analysis) by default
-        # We use it for progress calculation, but if it's 0, we can't calculate progress
-        self.max_depth = config.get("ui", {}).get("panels", {}).get("main", {}).get("board", {}).get("evaluation_bar", {}).get("max_depth_evaluation", 0)
+        # Get max depth for progress calculation.
+        # A configured depth of 0 keeps the search unlimited.
+        self.max_depth = config.get("ui", {}).get("panels", {}).get("main", {}).get("board", {}).get("evaluation_bar", {}).get("max_depth_evaluation", 25)
         
         # Connect service signals to model
         self.evaluation_service.evaluation_update.connect(self._on_evaluation_update)
         self.evaluation_service.error_occurred.connect(self._on_evaluation_error)
+        self.evaluation_service.depth_limit_reached.connect(self._on_depth_limit_reached)
         
         # Get configured thread count for status display
         eval_bar_config = config.get("ui", {}).get("panels", {}).get("main", {}).get("board", {}).get("evaluation_bar", {})
@@ -54,6 +56,19 @@ class EvaluationController:
         
         # Track if we're using manual analysis data
         self._using_manual_analysis = False
+        # Game Analysis, including brilliant-move detection, owns the status bar.
+        self._game_analysis_holds_status = False
+        # Bulk Analysis owns the status bar until its dialog finishes hiding progress.
+        self._bulk_analysis_holds_status = False
+        self._stopped_at_max_depth = False
+        self._last_fen: str | None = None
+        self._last_status_depth = 0
+        self._last_status_centipawns = 0.0
+        self._last_status_is_mate = False
+        self._last_status_mate_moves = 0
+        self._last_status_nps = -1
+        self._last_status_hashfull = -1
+        self._last_status_pv = ""
     
     def get_evaluation_model(self) -> EvaluationModel:
         """Get the evaluation model.
@@ -62,6 +77,115 @@ class EvaluationController:
             The EvaluationModel instance for observing evaluation state.
         """
         return self.evaluation_model
+
+    def set_game_analysis_controller(self, game_analysis_controller) -> None:
+        """Let Game Analysis take the status bar while it is running."""
+        self.game_analysis_controller = game_analysis_controller
+        if game_analysis_controller is None:
+            return
+        game_analysis_controller.analysis_started.connect(self._on_game_analysis_started)
+        game_analysis_controller.analysis_completed.connect(self._on_game_analysis_finished)
+        game_analysis_controller.analysis_cancelled.connect(self._on_game_analysis_finished)
+
+    def _on_game_analysis_started(self) -> None:
+        """Keep Evaluation Bar status updates off the status line during Game Analysis."""
+        self._game_analysis_holds_status = True
+
+    def _on_game_analysis_finished(self) -> None:
+        """Return the status line to the Evaluation Bar after Game Analysis ends."""
+        self._game_analysis_holds_status = False
+        self._restore_evaluation_status()
+
+    def set_bulk_analysis_controller(self, bulk_analysis_controller) -> None:
+        """Let Bulk Analysis take the status bar while it is running."""
+        self.bulk_analysis_controller = bulk_analysis_controller
+        if bulk_analysis_controller is None:
+            return
+        bulk_analysis_controller.analysis_started.connect(self._on_bulk_analysis_started)
+        bulk_analysis_controller.finished.connect(self._on_bulk_analysis_finished)
+
+    def _on_bulk_analysis_started(self) -> None:
+        """Keep Evaluation Bar status updates off the status line during Bulk Analysis."""
+        self._bulk_analysis_holds_status = True
+
+    def _on_bulk_analysis_finished(self, _success: bool = False, _message: str = "") -> None:
+        """Restore Evaluation Bar status after Bulk Analysis finishes hiding progress."""
+        # The bulk analysis dialog sets its completion status and hides progress
+        # in its own finished handler. Restore on the next event-loop turn so
+        # that hide does not wipe the Evaluation Bar status.
+        QTimer.singleShot(0, self._release_bulk_analysis_status)
+
+    def _release_bulk_analysis_status(self) -> None:
+        """Give the status line back once the bulk analysis thread has stopped."""
+        thread = None
+        if self.bulk_analysis_controller is not None:
+            thread = self.bulk_analysis_controller.get_analysis_thread()
+        if thread is not None and thread.isRunning():
+            try:
+                thread.finished.disconnect(self._on_bulk_analysis_thread_finished)
+            except TypeError:
+                pass
+            thread.finished.connect(self._on_bulk_analysis_thread_finished)
+            if not thread.isRunning():
+                QTimer.singleShot(0, self._release_bulk_analysis_status)
+            return
+        self._bulk_analysis_holds_status = False
+        self._restore_evaluation_status()
+
+    def _on_bulk_analysis_thread_finished(self) -> None:
+        """Finish the Bulk Analysis status handoff after the worker thread exits."""
+        QTimer.singleShot(0, self._release_bulk_analysis_status)
+
+    def _progress_status_reserved(self) -> bool:
+        """True when another task should keep the shared status line and progress bar."""
+        if self._using_manual_analysis:
+            return True
+        if self.manual_analysis_controller:
+            analysis_model = self.manual_analysis_controller.get_analysis_model()
+            if analysis_model.is_analyzing:
+                return True
+        if self._game_analysis_holds_status:
+            return True
+        if self.game_analysis_controller and self.game_analysis_controller.is_analyzing:
+            return True
+        if self._bulk_analysis_holds_status:
+            return True
+        if self.bulk_analysis_controller and self.bulk_analysis_controller.is_analysis_running():
+            return True
+        return False
+
+    def _restore_evaluation_status(self) -> None:
+        """Show the latest Evaluation Bar status if the bar is still evaluating."""
+        if self._progress_status_reserved():
+            return
+        if not self.evaluation_model.is_evaluating and self.evaluation_service.evaluation_thread is None:
+            return
+        self.progress_service.show_progress()
+        if (
+            self._stopped_at_max_depth
+            or self._last_status_depth > 0
+            or self._last_status_pv
+            or self._last_status_centipawns != 0.0
+            or self._last_status_is_mate
+        ):
+            self._update_progress_status(
+                self._last_status_depth,
+                self._last_status_centipawns,
+                self._last_status_is_mate,
+                self._last_status_mate_moves,
+                self._last_status_nps,
+                self._last_status_hashfull,
+                self._last_status_pv,
+                stopped_at_max_depth=self._stopped_at_max_depth,
+            )
+            return
+        engine_id = self.engine_controller.get_engine_assignment(TASK_EVALUATION)
+        engine_name = "Engine"
+        if engine_id:
+            engine = self.engine_controller.get_engine_model().get_engine(engine_id)
+            if engine:
+                engine_name = engine.name
+        self.progress_service.set_status(f"Engine analyzing: {engine_name}...")
     
     def start_evaluation(self, fen: str) -> bool:
         """Start evaluation for a position.
@@ -110,6 +234,10 @@ class EvaluationController:
             self.evaluation_service.evaluation_update.connect(self._on_evaluation_update)
         except TypeError:
             pass  # Already connected
+        try:
+            self.evaluation_service.depth_limit_reached.connect(self._on_depth_limit_reached)
+        except TypeError:
+            pass
         
         # Log evaluation started
         logging_service = LoggingService.get_instance()
@@ -127,14 +255,18 @@ class EvaluationController:
         )
         # Update max_threads with actual configured value
         self.max_threads = task_params.get("threads", self.max_threads)
+        self.max_depth = int(task_params.get("depth", self.max_depth))
+        self._stopped_at_max_depth = False
+        self._last_fen = fen
         
         self.evaluation_model.is_evaluating = True
         self.evaluation_model.reset()
         
-        # Show progress bar and set initial status
-        self.progress_service.show_progress()
-        self.progress_service.set_progress(0)
-        self.progress_service.set_status(f"Engine analyzing: {engine.name}...")
+        # Show progress bar and set initial status unless another task owns them
+        if not self._progress_status_reserved():
+            self.progress_service.show_progress()
+            self.progress_service.set_progress(0)
+            self.progress_service.set_status(f"Engine analyzing: {engine.name}...")
         
         self._using_manual_analysis = False
         return self.evaluation_service.start_evaluation(engine_path, fen)
@@ -170,15 +302,58 @@ class EvaluationController:
             thread_is_running = self.evaluation_service.evaluation_thread.running
         
         if thread_exists:
+            # Same position that already reached the max depth stays stopped.
+            if fen == self._last_fen and self._stopped_at_max_depth:
+                return
             # Just updating position: don't reset the model (keep previous eval visible until
             # engine sends new one). Matches manual analysis behavior and avoids bar stuck at 0.
+            # A max-depth stop applies only to the position that reached the limit.
+            self._stopped_at_max_depth = False
+            self._last_fen = fen
             self.evaluation_service.update_position(fen)
             self.evaluation_model.is_evaluating = True
+            engine = self.engine_controller.get_engine_model().get_engine(engine_id)
+            if engine and not self._progress_status_reserved():
+                self.progress_service.set_status(f"Engine analyzing: {engine.name}...")
         else:
             # No thread - starting fresh: reset then start evaluation
             self.evaluation_model.reset()
             self.start_evaluation(fen)
     
+    def restart_evaluation_after_settings_change(self) -> None:
+        """Apply a saved evaluation depth to the current position.
+
+        Manual analysis keeps feeding the evaluation bar, so the evaluation
+        engine stays unused while that analysis is running.
+        """
+        if self._using_manual_analysis:
+            return
+        if self.manual_analysis_controller:
+            analysis_model = self.manual_analysis_controller.get_analysis_model()
+            if analysis_model.is_analyzing:
+                return
+        engine_id = self.engine_controller.get_engine_assignment(TASK_EVALUATION)
+        if not engine_id:
+            return
+        engine = self.engine_controller.get_engine_model().get_engine(engine_id)
+        if not engine or not self._last_fen:
+            return
+        if not self.evaluation_service.evaluation_thread:
+            return
+        from app.services.engine_parameters_service import EngineParametersService
+        task_params = EngineParametersService.get_task_parameters_for_engine(
+            Path(engine.path),
+            "evaluation",
+            self.config,
+        )
+        self.max_depth = int(task_params.get("depth", self.max_depth))
+        self._stopped_at_max_depth = False
+        self.evaluation_model.is_evaluating = True
+        if not self._progress_status_reserved():
+            self.progress_service.show_progress()
+            self.progress_service.set_status(f"Engine analyzing: {engine.name}...")
+        self.evaluation_service.restart_with_current_depth(Path(engine.path))
+
     def stop_evaluation(self) -> None:
         """Stop current evaluation."""
         # Disconnect from manual analysis if we were using it
@@ -190,6 +365,10 @@ class EvaluationController:
             self.evaluation_service.evaluation_update.disconnect(self._on_evaluation_update)
         except TypeError:
             pass  # Not connected, ignore
+        try:
+            self.evaluation_service.depth_limit_reached.disconnect(self._on_depth_limit_reached)
+        except TypeError:
+            pass
         
         # Log evaluation stopped
         logging_service = LoggingService.get_instance()
@@ -198,11 +377,13 @@ class EvaluationController:
         # Stop evaluation service (this ensures no more updates are emitted)
         self.evaluation_service.stop_evaluation()
         self._using_manual_analysis = False  # Ensure flag is cleared
+        self._stopped_at_max_depth = False
+        self._last_fen = None
         self.evaluation_model.is_evaluating = False
         self.evaluation_model.reset()
         
-        # Hide progress bar (only if not using manual analysis)
-        if not self._using_manual_analysis:
+        # Hide progress bar only when no other task is using it
+        if not self._progress_status_reserved():
             self.progress_service.hide_progress()
             self.progress_service.set_progress(0)
     
@@ -236,9 +417,54 @@ class EvaluationController:
         self.evaluation_model.is_mate = is_mate
         self.evaluation_model.mate_moves = mate_moves
         self.evaluation_model.depth = depth
+        self._last_status_depth = depth
+        self._last_status_centipawns = centipawns
+        self._last_status_is_mate = is_mate
+        self._last_status_mate_moves = mate_moves
+        self._last_status_nps = nps
+        self._last_status_hashfull = hashfull
+        self._last_status_pv = pv
+        if self._stopped_at_max_depth:
+            self._update_progress_status(
+                depth, centipawns, is_mate, mate_moves, nps, hashfull, pv, stopped_at_max_depth=True
+            )
+            return
         self._update_progress_status(depth, centipawns, is_mate, mate_moves, nps, hashfull, pv)
     
-    def _update_progress_status(self, depth: int, centipawns: float, is_mate: bool, mate_moves: int, nps: int, hashfull: int, pv: str) -> None:
+    def _on_depth_limit_reached(self, depth: int) -> None:
+        """Show that the evaluation engine stopped because it reached the max depth."""
+        if self._using_manual_analysis:
+            return
+        QTimer.singleShot(0, lambda d=depth: self._apply_depth_limit_reached(d))
+
+    def _apply_depth_limit_reached(self, depth: int) -> None:
+        """Apply the max-depth stop on the UI thread."""
+        if self._using_manual_analysis:
+            return
+        self._stopped_at_max_depth = True
+        reached_depth = depth if depth > 0 else self._last_status_depth
+        self._update_progress_status(
+            reached_depth,
+            self._last_status_centipawns,
+            self._last_status_is_mate,
+            self._last_status_mate_moves,
+            self._last_status_nps,
+            self._last_status_hashfull,
+            self._last_status_pv,
+            stopped_at_max_depth=True,
+        )
+
+    def _update_progress_status(
+        self,
+        depth: int,
+        centipawns: float,
+        is_mate: bool,
+        mate_moves: int,
+        nps: int,
+        hashfull: int,
+        pv: str,
+        stopped_at_max_depth: bool = False,
+    ) -> None:
         """Update progress bar status with evaluation details.
         
         Args:
@@ -250,8 +476,8 @@ class EvaluationController:
             hashfull: Hash table usage 0-1000 (-1 if not available).
             pv: Principal variation as space-separated moves (empty string if not available).
         """
-        # Don't update status if we're using manual analysis (manual analysis handles it)
-        if self._using_manual_analysis:
+        # Don't update status if another task owns the status line
+        if self._progress_status_reserved():
             return
         
         # Get engine name for status
@@ -280,7 +506,15 @@ class EvaluationController:
                 eval_str = f"{pawns:.2f}"
         
         # Build status message with hardware info
-        status_parts = [f"Engine analyzing: {engine_name}", f"Depth: {depth}", f"Eval: {eval_str}"]
+        if stopped_at_max_depth:
+            status_parts = [
+                f"Engine stopped: {engine_name}",
+                f"Max depth {self.max_depth} reached",
+                f"Depth: {depth}",
+                f"Eval: {eval_str}",
+            ]
+        else:
+            status_parts = [f"Engine analyzing: {engine_name}", f"Depth: {depth}", f"Eval: {eval_str}"]
         
         # Add thread count if configured
         if self.max_threads is not None:
@@ -310,7 +544,10 @@ class EvaluationController:
         self.progress_service.set_status(status_message)
         
         # Update progress bar based on depth
-        if self.max_depth > 0 and depth > 0:
+        if stopped_at_max_depth:
+            self.progress_service.set_indeterminate(False)
+            self.progress_service.set_progress(100)
+        elif self.max_depth > 0 and depth > 0:
             # Capped depth - show as percentage (0-100% based on max_depth)
             # Disable indeterminate mode and show normal progress
             self.progress_service.set_indeterminate(False)
@@ -332,8 +569,9 @@ class EvaluationController:
         # Mark as not evaluating temporarily
         self.evaluation_model.is_evaluating = False
         
-        # Update progress bar with error status
-        self.progress_service.set_status(f"Evaluation error: {error_message}")
+        # Update progress bar with error status unless another task owns it
+        if not self._progress_status_reserved():
+            self.progress_service.set_status(f"Evaluation error: {error_message}")
         
         # Try to restart evaluation if we still have an engine path
         # The service will handle restarting if the bar is still visible
@@ -349,6 +587,11 @@ class EvaluationController:
             self.evaluation_service.evaluation_update.disconnect(self._on_evaluation_update)
         except TypeError:
             pass  # Not connected, ignore
+        try:
+            self.evaluation_service.depth_limit_reached.disconnect(self._on_depth_limit_reached)
+        except TypeError:
+            pass
+        self._stopped_at_max_depth = False
         
         # Set flag to prevent processing any pending evaluation updates
         self._using_manual_analysis = True
@@ -408,6 +651,10 @@ class EvaluationController:
             self.evaluation_service.evaluation_update.connect(self._on_evaluation_update)
         except TypeError:
             pass  # Already connected, ignore
+        try:
+            self.evaluation_service.depth_limit_reached.connect(self._on_depth_limit_reached)
+        except TypeError:
+            pass
         
         # Clear evaluation model (will be updated by evaluation engine when it starts)
         self.evaluation_model.reset()

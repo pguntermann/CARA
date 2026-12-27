@@ -589,9 +589,9 @@ class ChessBoardWidget(QWidget):
         available_width_no_coord = width - padding_left - padding_right - left_reserve - right_reserve
         available_height_no_coord = height - padding_top - padding_bottom - top_reserve - bottom_reserve
         
-        # Board is square, use the smaller dimension (accounting for coordinate border)
-        available_width = available_width_no_coord - coord_border_width
-        available_height = available_height_no_coord - coord_border_width
+        # Board is square. The playing squares fit after the coordinate strip and both borders.
+        available_width = available_width_no_coord - coord_border_width - border_size * 2
+        available_height = available_height_no_coord - coord_border_width - border_size * 2
         
         board_size = min(available_width, available_height)
         square_size = board_size // self.square_count
@@ -615,8 +615,14 @@ class ChessBoardWidget(QWidget):
         # Board squares start after board border
         start_x = board_border_start + border_size
         
-        # Center vertically in the space left after top/bottom chrome
-        start_y = padding_top + top_reserve + (available_height_no_coord - total_board_height) // 2
+        # Center vertically in the space left after top/bottom chrome.
+        # start_y is the top of the squares, so the board border above them is included.
+        start_y = (
+            padding_top
+            + top_reserve
+            + border_size
+            + (available_height_no_coord - total_board_height) // 2
+        )
         
         # Cache the results
         self._cached_dimensions = {
