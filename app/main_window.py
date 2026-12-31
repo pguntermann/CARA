@@ -1848,12 +1848,13 @@ class MainWindow(QMainWindow):
         player_stats_controller = self.controller.get_player_stats_controller()
         metadata_controller = self.controller.get_metadata_controller()
         notes_controller = self.controller.get_notes_controller()
+        opening_explorer_controller = self.controller.get_opening_explorer_controller()
         self.detail_panel = DetailPanel(self.config, game_model, game_controller,
                                         notes_controller, engine_model,
                                         manual_analysis_controller, database_model, classification_model,
                                         annotation_controller, board_widget, ai_chat_controller,
                                         game_summary_controller, player_stats_controller,
-                                        metadata_controller)
+                                        metadata_controller, opening_explorer_controller)
 
         # Wire per-game tag bubbles widget (board overlay) to models/controllers
         if board_widget is not None and hasattr(board_widget, "game_tags_widget") and board_widget.game_tags_widget:
@@ -1900,6 +1901,7 @@ class MainWindow(QMainWindow):
             on_cut_selected_games=self._on_context_cut_selected_games,
             on_paste_games=self._on_context_paste_games,
             on_clear_game_tags_selected=self._on_context_clear_game_tags_selected,
+            database_controller=database_controller,
         )
         
         

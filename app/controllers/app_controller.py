@@ -23,6 +23,7 @@ from app.controllers.positional_heatmap_controller import PositionalHeatmapContr
 from app.controllers.annotation_controller import AnnotationController
 from app.controllers.ai_chat_controller import AIChatController
 from app.controllers.game_summary_controller import GameSummaryController
+from app.controllers.opening_explorer_controller import OpeningExplorerController
 from app.controllers.player_stats_controller import PlayerStatsController
 from app.controllers.metadata_controller import MetadataController
 from app.controllers.search_controller import SearchController
@@ -63,6 +64,12 @@ class AppController:
         
         # Initialize game controller (depends on board controller)
         self.game_controller = GameController(config, self.board_controller)
+        self.opening_explorer_controller = OpeningExplorerController(
+            config,
+            self.game_controller.get_game_model(),
+            self.game_controller,
+            self.game_controller.opening_service,
+        )
 
         # Initialize notes controller (depends on game controller)
         self.notes_controller = NotesController(config, self.game_controller)
@@ -969,6 +976,10 @@ class AppController:
     def get_game_summary_controller(self) -> GameSummaryController:
         """Get the game summary controller."""
         return self.game_summary_controller
+
+    def get_opening_explorer_controller(self) -> OpeningExplorerController:
+        """Get the Opening Explorer controller."""
+        return self.opening_explorer_controller
     
     def get_metadata_controller(self) -> MetadataController:
         """Get the metadata controller.

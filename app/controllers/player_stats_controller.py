@@ -20,6 +20,14 @@ from app.services.progress_service import ProgressService
 from app.controllers.game_controller import GameController
 from app.services.logging_service import LoggingService
 from app.services.opening_service import OpeningService
+from app.services.player_stats_tree_service import (
+    build_opening_tree,
+    games_for_endgame_filter,
+    games_for_opening_path,
+    pressure_blunder_report_rows,
+    significant_move_report_rows,
+    top_moves_by_assessment,
+)
 from app.services.user_settings_service import UserSettingsService
 
 # Sentinel: use callback / default resolution for selected-games snapshot (see _schedule_dropdown_update).
@@ -417,6 +425,7 @@ class PlayerStatsController(QObject):
         self._last_analyzed_games: List["GameData"] = []
         # Move lists from last successful worker run, index-aligned with _current_analyzed_games (see stats_ready).
         self._session_precomputed_moves: List[Optional[List[MoveData]]] = []
+        self._opening_tree_cache: Dict[tuple, Dict[str, Any]] = {}
         self._last_unavailable_reason: str = "no_player"
         self._current_player: Optional[str] = None
         self._current_player_is_regex: bool = False
@@ -719,6 +728,26 @@ class PlayerStatsController(QObject):
             "Brilliant", match_startswith=True, max_moves=max_moves, sort_cpl_ascending=True
         )
 
+    def _attach_sources_and_ply(
+        self, matches: List[Tuple["GameData", int]]
+    ) -> List[Tuple["GameData", str, int]]:
+        """Map games from domain matches to source display names."""
+        if not matches:
+            return []
+        games_only = [game for game, _ref_ply in matches]
+        mapped = self._map_games_to_sources(games_only)
+        game_to_source: Dict["GameData", str] = {game: source for game, source in mapped}
+        results: List[Tuple["GameData", str, int]] = []
+        for game, ref_ply in matches:
+            source_name = game_to_source.get(game)
+            if not source_name:
+                continue
+            results.append((game, source_name, ref_ply))
+        return results
+
+    def _clear_opening_tree_cache(self) -> None:
+        self._opening_tree_cache = {}
+
     def _get_top_moves_by_assessment_with_sources_and_ply(
         self,
         assessment_match: str,
@@ -732,71 +761,17 @@ class PlayerStatsController(QObject):
         match_startswith: If True, match assessment.startswith(assessment_match); else exact match.
         sort_cpl_ascending: True for brilliant (best first), False for miss/blunder (worst first).
         """
-        if not self._current_player or max_moves <= 0:
-            return []
-
-        analyzed_games = getattr(self, "_current_analyzed_games", []) or []
-        if not analyzed_games:
-            return []
-
-        records: List[Tuple[float, "GameData", int]] = []
-
-        for gi, game in enumerate(analyzed_games):
-            if not getattr(game, "analyzed", False):
-                continue
-            is_white_game = player_is_white(
-                game.white, game.black, self._current_player, name_is_regex=self._current_player_is_regex
-            )
-            moves = self._analysis_moves_for_session_game(gi, game)
-            if not moves:
-                continue
-
-            if is_white_game:
-                cpl_field, assess_field, move_field = "cpl_white", "assess_white", "white_move"
-            else:
-                cpl_field, assess_field, move_field = "cpl_black", "assess_black", "black_move"
-
-            for move in moves:
-                move_str = getattr(move, move_field, "")
-                if not move_str:
-                    continue
-                assessment = getattr(move, assess_field, "") or ""
-                if match_startswith:
-                    if not assessment.startswith(assessment_match):
-                        continue
-                else:
-                    if assessment != assessment_match:
-                        continue
-                cpl_str = getattr(move, cpl_field, "")
-                if not cpl_str:
-                    continue
-                try:
-                    cpl = float(cpl_str)
-                except (ValueError, TypeError):
-                    continue
-                if is_white_game:
-                    ply_index = move.move_number * 2 - 1
-                else:
-                    ply_index = move.move_number * 2
-                records.append((cpl, game, ply_index))
-
-        if not records:
-            return []
-        records.sort(key=lambda x: x[0], reverse=not sort_cpl_ascending)
-        top_records = records[:max_moves]
-
-        unique_games = list({rec[1] for rec in top_records})
-        game_to_source: Dict["GameData", str] = {}
-        for game, source_name in self._map_games_to_sources(unique_games):
-            game_to_source[game] = source_name
-
-        results: List[Tuple["GameData", str, int]] = []
-        for _, game, ply_index in top_records:
-            source_name = game_to_source.get(game)
-            if not source_name:
-                continue
-            results.append((game, source_name, ply_index))
-        return results
+        matches = top_moves_by_assessment(
+            player=self._current_player,
+            name_is_regex=self._current_player_is_regex,
+            analyzed_games=getattr(self, "_current_analyzed_games", []) or [],
+            moves_for_index=self._analysis_moves_for_session_game,
+            assessment_match=assessment_match,
+            match_startswith=match_startswith,
+            max_moves=max_moves,
+            sort_cpl_ascending=sort_cpl_ascending,
+        )
+        return self._attach_sources_and_ply(matches)
 
     def get_top_misses_with_sources_and_ply(
         self, max_moves: int
@@ -824,145 +799,11 @@ class PlayerStatsController(QObject):
         if not refs:
             return []
         analyzed_games = self._current_analyzed_games
-        games = []
-        seen_games = set()
+        matches: List[Tuple["GameData", int]] = []
         for ref in refs:
             if 0 <= ref.game_index < len(analyzed_games):
-                game = analyzed_games[ref.game_index]
-                if id(game) not in seen_games:
-                    seen_games.add(id(game))
-                    games.append(game)
-        game_to_source: Dict["GameData", str] = {}
-        for game, source_name in self._map_games_to_sources(games):
-            game_to_source[game] = source_name
-        results: List[Tuple["GameData", str, int]] = []
-        for ref in refs:
-            if not (0 <= ref.game_index < len(analyzed_games)):
-                continue
-            game = analyzed_games[ref.game_index]
-            source_name = game_to_source.get(game)
-            if not source_name:
-                continue
-            results.append((game, source_name, ref.ply))
-        return results
-
-    def _significant_move_rows_for_assessment(
-        self,
-        assessment_match: str,
-        *,
-        match_startswith: bool,
-        max_moves: int,
-        sort_cpl_ascending: bool,
-    ) -> List[Dict[str, Any]]:
-        """Build PDF rows for top moves of one assessment type (no DB source mapping)."""
-        if not self._current_player or max_moves <= 0:
-            return []
-
-        analyzed_games = getattr(self, "_current_analyzed_games", []) or []
-        if not analyzed_games:
-            return []
-
-        try:
-            import chess as _chess
-            starting_fen = _chess.STARTING_FEN
-        except Exception:
-            starting_fen = (
-                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-            )
-
-        # (cpl, game, move_number, san, is_white, fen_after, fen_before)
-        records: List[Tuple[float, "GameData", int, str, bool, str, str]] = []
-        player = self._current_player
-
-        for gi, game in enumerate(analyzed_games):
-            if not getattr(game, "analyzed", False):
-                continue
-            is_white_game = player_is_white(
-                game.white, game.black, player, name_is_regex=self._current_player_is_regex
-            )
-            moves = self._analysis_moves_for_session_game(gi, game)
-            if not moves:
-                continue
-            moves_by_number = {
-                int(getattr(m, "move_number", 0) or 0): m for m in moves
-            }
-
-            if is_white_game:
-                cpl_field, assess_field, move_field = "cpl_white", "assess_white", "white_move"
-            else:
-                cpl_field, assess_field, move_field = "cpl_black", "assess_black", "black_move"
-
-            for move in moves:
-                move_str = (getattr(move, move_field, "") or "").strip()
-                if not move_str:
-                    continue
-                assessment = getattr(move, assess_field, "") or ""
-                if match_startswith:
-                    if not assessment.startswith(assessment_match):
-                        continue
-                elif assessment != assessment_match:
-                    continue
-                cpl_str = getattr(move, cpl_field, "")
-                if not cpl_str:
-                    continue
-                try:
-                    cpl = float(cpl_str)
-                except (ValueError, TypeError):
-                    continue
-                move_number = int(getattr(move, "move_number", 0) or 0)
-                if move_number <= 0:
-                    continue
-
-                if is_white_game:
-                    fen_after = (getattr(move, "fen_white", "") or "").strip()
-                    if move_number <= 1:
-                        fen_before = starting_fen
-                    else:
-                        prev = moves_by_number.get(move_number - 1)
-                        fen_before = (
-                            (getattr(prev, "fen_black", "") or "").strip()
-                            if prev is not None
-                            else ""
-                        )
-                else:
-                    fen_after = (getattr(move, "fen_black", "") or "").strip()
-                    fen_before = (getattr(move, "fen_white", "") or "").strip()
-
-                records.append(
-                    (
-                        cpl,
-                        game,
-                        move_number,
-                        move_str,
-                        is_white_game,
-                        fen_after,
-                        fen_before,
-                    )
-                )
-
-        if not records:
-            return []
-        records.sort(key=lambda x: x[0], reverse=not sort_cpl_ascending)
-
-        rows: List[Dict[str, Any]] = []
-        for cpl, game, move_number, san, is_white, fen_after, fen_before in records[
-            :max_moves
-        ]:
-            opponent = game.black if is_white else game.white
-            notation = f"{move_number}. {san}" if is_white else f"{move_number}... {san}"
-            rows.append(
-                {
-                    "move": notation,
-                    "san": san,
-                    "opponent": str(opponent or "—"),
-                    "color": "White" if is_white else "Black",
-                    "date": str(getattr(game, "date", "") or "—"),
-                    "cpl": float(cpl),
-                    "fen": fen_after,
-                    "fen_before": fen_before,
-                }
-            )
-        return rows
+                matches.append((analyzed_games[ref.game_index], ref.ply))
+        return self._attach_sources_and_ply(matches)
 
     def get_significant_moves_for_report(
         self,
@@ -973,81 +814,47 @@ class PlayerStatsController(QObject):
         max_pressure_blunders: int,
     ) -> Dict[str, List[Dict[str, Any]]]:
         """Return Brilliant / Misses / Blunders / pressure-blunder exemplar rows for the PDF report."""
+        analyzed_games = getattr(self, "_current_analyzed_games", []) or []
+        common = dict(
+            player=self._current_player,
+            name_is_regex=self._current_player_is_regex,
+            analyzed_games=analyzed_games,
+            moves_for_index=self._analysis_moves_for_session_game,
+        )
+        pressure_refs = []
+        if self.current_stats is not None:
+            pressure_refs = list(self.current_stats.clock_stats.pressure_blunder_refs)
         return {
-            "brilliant": self._significant_move_rows_for_assessment(
-                "Brilliant",
+            "brilliant": significant_move_report_rows(
+                **common,
+                assessment_match="Brilliant",
                 match_startswith=True,
                 max_moves=max_brilliant,
                 sort_cpl_ascending=True,
             ),
-            "misses": self._significant_move_rows_for_assessment(
-                "Miss",
+            "misses": significant_move_report_rows(
+                **common,
+                assessment_match="Miss",
                 match_startswith=False,
                 max_moves=max_misses,
                 sort_cpl_ascending=False,
             ),
-            "blunders": self._significant_move_rows_for_assessment(
-                "Blunder",
+            "blunders": significant_move_report_rows(
+                **common,
+                assessment_match="Blunder",
                 match_startswith=False,
                 max_moves=max_blunders,
                 sort_cpl_ascending=False,
             ),
-            "pressure_blunders": self._pressure_blunder_rows_for_report(max_pressure_blunders),
+            "pressure_blunders": pressure_blunder_report_rows(
+                player=self._current_player,
+                name_is_regex=self._current_player_is_regex,
+                analyzed_games=analyzed_games,
+                moves_for_index=self._analysis_moves_for_session_game,
+                refs=pressure_refs,
+                max_moves=max_pressure_blunders,
+            ),
         }
-
-    def _pressure_blunder_rows_for_report(self, max_moves: int) -> List[Dict[str, Any]]:
-        """PDF rows for blunders played with little remaining clock."""
-        if self.current_stats is None or max_moves <= 0:
-            return []
-        refs = self.current_stats.clock_stats.pressure_blunder_refs[:max_moves]
-        rows: List[Dict[str, Any]] = []
-        try:
-            import chess as _chess
-            starting_fen = _chess.STARTING_FEN
-        except Exception:
-            starting_fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-        for ref in refs:
-            if not (0 <= ref.game_index < len(self._current_analyzed_games)):
-                continue
-            game = self._current_analyzed_games[ref.game_index]
-            is_white = player_is_white(
-                game.white, game.black, self._current_player, name_is_regex=self._current_player_is_regex
-            )
-            moves = self._analysis_moves_for_session_game(ref.game_index, game)
-            if not moves:
-                continue
-            move_number = (ref.ply + 1) // 2
-            move = next((item for item in moves if item.move_number == move_number), None)
-            if move is None:
-                continue
-            san = move.white_move if is_white else move.black_move
-            if not san:
-                continue
-            if is_white:
-                fen_after = (move.fen_white or "").strip()
-                if move_number <= 1:
-                    fen_before = starting_fen
-                else:
-                    prev = next((item for item in moves if item.move_number == move_number - 1), None)
-                    fen_before = (prev.fen_black or "").strip() if prev is not None else ""
-            else:
-                fen_after = (move.fen_black or "").strip()
-                fen_before = (move.fen_white or "").strip()
-            opponent = game.black if is_white else game.white
-            notation = f"{move_number}. {san}" if is_white else f"{move_number}... {san}"
-            rows.append(
-                {
-                    "move": notation,
-                    "san": san,
-                    "opponent": str(opponent or "—"),
-                    "color": "White" if is_white else "Black",
-                    "date": str(getattr(game, "date", "") or "—"),
-                    "cpl": float(ref.cpl),
-                    "fen": fen_after,
-                    "fen_before": fen_before,
-                }
-            )
-        return rows
 
     def _analysis_moves_for_session_game(
         self, game_index: int, game: "GameData"
@@ -1075,182 +882,23 @@ class PlayerStatsController(QObject):
         The tree differentiates White vs Black games and attaches ECO / opening
         family information when available.
 
-        Structure:
-            {
-              "games": total_games_used,
-              "white_games": count,
-              "black_games": count,
-              "children": {
-                  "e4": {
-                      "games": n_total,
-                      "white_games": n_white,
-                      "black_games": n_black,
-                      "eco": "C20",
-                      "opening_name": "King's Pawn Game",
-                      "children": { ... }
-                  },
-                  ...
-              }
-            }
-
         Only sequences that appear in at least min_games games are kept.
         """
-        tree: Dict[str, Any] = {
-            "games": 0,
-            "white_games": 0,
-            "black_games": 0,
-            "children": {},
-        }
-
-        if not self._current_player:
-            return tree
-
-        analyzed_games = getattr(self, "_current_analyzed_games", []) or []
-        summaries = getattr(self, "current_game_summaries", []) or []
-        if not analyzed_games or not summaries or len(analyzed_games) != len(summaries):
-            return tree
-
-        total_games_used = 0
-
-        for gi, (game, summary) in enumerate(zip(analyzed_games, summaries)):
-            if not getattr(game, "analyzed", False):
-                continue
-            moves = self._analysis_moves_for_session_game(gi, game)
-            if not moves:
-                continue
-
-            is_white_game = player_is_white(
-                game.white, game.black, self._current_player, name_is_regex=self._current_player_is_regex
-            )
-
-            # Per-game accuracy for this player:
-            # - Overall game accuracy (used for "Game Acc" column)
-            # - Opening-phase accuracy (used for "Opening Acc" column)
-            if is_white_game:
-                player_stats = summary.white_stats
-                phase_stats = summary.white_opening
-            else:
-                player_stats = summary.black_stats
-                phase_stats = summary.black_opening
-
-            game_accuracy = player_stats.accuracy if player_stats and player_stats.accuracy is not None else 0.0
-            opening_phase_accuracy = phase_stats.accuracy if phase_stats and phase_stats.accuracy is not None else 0.0
-
-            node = tree
-            ply_count = 0
-            for move in moves:
-                if ply_count >= max_depth:
-                    break
-
-                # White move
-                if move.white_move:
-                    ply_count += 1
-                    if ply_count > max_depth:
-                        break
-                    san = move.white_move
-                    children = node.setdefault("children", {})
-                    child = children.setdefault(
-                        san,
-                        {
-                            "games": 0,
-                            "white_games": 0,
-                            "black_games": 0,
-                            # Aggregated overall game accuracy for this player in games
-                            # that reached this node.
-                            "game_accuracy_sum": 0.0,
-                            "game_accuracy_count": 0,
-                            # Aggregated opening-phase accuracy for this player in games
-                            # that reached this node.
-                            "opening_accuracy_sum": 0.0,
-                            "opening_accuracy_count": 0,
-                            "children": {},
-                        },
-                    )
-                    child["games"] += 1
-                    if is_white_game:
-                        child["white_games"] += 1
-                    else:
-                        child["black_games"] += 1
-                    child["game_accuracy_sum"] += float(game_accuracy)
-                    child["game_accuracy_count"] += 1
-                    child["opening_accuracy_sum"] += float(opening_phase_accuracy)
-                    child["opening_accuracy_count"] += 1
-
-                    # Attach ECO info (opening family) if available and not already set
-                    fen_after = getattr(move, "fen_white", "") or ""
-                    if fen_after and "eco" not in child:
-                        eco, name = self._opening_service.get_opening_info(fen_after)
-                        if eco or name:
-                            if eco:
-                                child["eco"] = eco
-                            if name:
-                                child["opening_name"] = name
-
-                    node = child
-
-                # Black move
-                if move.black_move and ply_count < max_depth:
-                    ply_count += 1
-                    if ply_count > max_depth:
-                        break
-                    san = move.black_move
-                    children = node.setdefault("children", {})
-                    child = children.setdefault(
-                        san,
-                        {
-                            "games": 0,
-                            "white_games": 0,
-                            "black_games": 0,
-                            "game_accuracy_sum": 0.0,
-                            "game_accuracy_count": 0,
-                            "opening_accuracy_sum": 0.0,
-                            "opening_accuracy_count": 0,
-                            "children": {},
-                        },
-                    )
-                    child["games"] += 1
-                    if is_white_game:
-                        child["white_games"] += 1
-                    else:
-                        child["black_games"] += 1
-                    child["game_accuracy_sum"] += float(game_accuracy)
-                    child["game_accuracy_count"] += 1
-                    child["opening_accuracy_sum"] += float(opening_phase_accuracy)
-                    child["opening_accuracy_count"] += 1
-
-                    fen_after = getattr(move, "fen_black", "") or ""
-                    if fen_after and "eco" not in child:
-                        eco, name = self._opening_service.get_opening_info(fen_after)
-                        if eco or name:
-                            if eco:
-                                child["eco"] = eco
-                            if name:
-                                child["opening_name"] = name
-
-                    node = child
-
-            total_games_used += 1
-            tree["games"] += 1
-            if is_white_game:
-                tree["white_games"] += 1
-            else:
-                tree["black_games"] += 1
-
-        # Prune nodes that are rarely played
-        def prune(node: Dict[str, Any]) -> None:
-            children = node.get("children", {})
-            to_delete = []
-            for san, child in children.items():
-                if child.get("games", 0) < min_games:
-                    to_delete.append(san)
-                else:
-                    prune(child)
-            for san in to_delete:
-                del children[san]
-
-        if min_games > 1:
-            prune(tree)
-
+        cache_key = (int(max_depth), int(min_games))
+        cached = self._opening_tree_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        tree = build_opening_tree(
+            player=self._current_player,
+            name_is_regex=self._current_player_is_regex,
+            analyzed_games=getattr(self, "_current_analyzed_games", []) or [],
+            summaries=getattr(self, "current_game_summaries", []) or [],
+            moves_for_index=self._analysis_moves_for_session_game,
+            opening_lookup=self._opening_service.get_opening_info,
+            max_depth=max_depth,
+            min_games=min_games,
+        )
+        self._opening_tree_cache[cache_key] = tree
         return tree
 
     def get_games_for_opening_path(
@@ -1266,74 +914,14 @@ class PlayerStatsController(QObject):
         ref_ply is set to the ply index of the last move in the SAN path so the
         Search Results tab can jump directly to the defining move of that opening.
         """
-        matches: List[Tuple["GameData", int]] = []
-        if not san_path or not self._current_player:
-            return []
-        
-        analyzed_games = getattr(self, "_current_analyzed_games", []) or []
-        if not analyzed_games:
-            return []
-        
-        max_plies = min(max_depth, len(san_path))
-        
-        for gi, game in enumerate(analyzed_games):
-            if not getattr(game, "analyzed", False):
-                continue
-            moves = self._analysis_moves_for_session_game(gi, game)
-            if not moves:
-                continue
-            
-            path_idx = 0
-            ply_count = 0
-            matched = True
-            
-            for move in moves:
-                if ply_count >= max_plies:
-                    break
-                # White move
-                if move.white_move:
-                    if path_idx >= len(san_path):
-                        break
-                    ply_count += 1
-                    if ply_count > max_plies:
-                        break
-                    if move.white_move != san_path[path_idx]:
-                        matched = False
-                        break
-                    path_idx += 1
-                # Black move
-                if move.black_move and ply_count < max_plies:
-                    if path_idx >= len(san_path):
-                        break
-                    ply_count += 1
-                    if ply_count > max_plies:
-                        break
-                    if move.black_move != san_path[path_idx]:
-                        matched = False
-                        break
-                    path_idx += 1
-            
-            if matched and path_idx == len(san_path):
-                # ply_count now points at the last move in san_path
-                ref_ply = int(ply_count) if ply_count > 0 else 0
-                matches.append((game, ref_ply))
-        
-        if not matches:
-            return []
-        
-        # Map games to source display names (database file names)
-        games_only = [g for (g, _) in matches]
-        mapped = self._map_games_to_sources(games_only)  # List[Tuple[GameData, str]]
-        game_to_source: Dict["GameData", str] = {game: source for (game, source) in mapped}
-        
-        results_with_ref: List[Tuple["GameData", str, int]] = []
-        for game, ref_ply in matches:
-            source_name = game_to_source.get(game)
-            if not source_name:
-                continue
-            results_with_ref.append((game, source_name, ref_ply))
-        
-        return results_with_ref
+        matches = games_for_opening_path(
+            player=self._current_player,
+            analyzed_games=getattr(self, "_current_analyzed_games", []) or [],
+            moves_for_index=self._analysis_moves_for_session_game,
+            san_path=san_path,
+            max_depth=max_depth,
+        )
+        return self._attach_sources_and_ply(matches)
 
     def get_opening_summary_games_with_sources(
         self,
@@ -1366,46 +954,14 @@ class PlayerStatsController(QObject):
         boundary (`middlegame_end` from GameSummary, converted to ply index) so
         the Search Results tab can jump directly to the start of the endgame.
         """
-        matches: List[Tuple["GameData", int]] = []
-        analyzed_games = getattr(self, "_current_analyzed_games", []) or []
-        summaries = getattr(self, "current_game_summaries", []) or []
-        if not analyzed_games or not summaries or len(analyzed_games) != len(summaries):
-            return []
-        if (raw_type is None) == (group_key is None):
-            return []
-        for game, summary in zip(analyzed_games, summaries):
-            if raw_type is not None:
-                if getattr(summary, "endgame_type", None) != raw_type:
-                    continue
-            else:
-                if getattr(summary, "endgame_type_group", None) != group_key:
-                    continue
-            # Convert middlegame_end (full-move number) to a ply index.
-            middlegame_end = getattr(summary, "middlegame_end", 0) or 0
-            if middlegame_end > 0:
-                # Jump to the first full move classified as endgame.
-                # Using ply = middlegame_end * 2 aligns with the endgame
-                # boundary used in GameSummaryService.
-                ref_ply = middlegame_end * 2
-            else:
-                ref_ply = 0
-            matches.append((game, ref_ply))
-        
-        if not matches:
-            return []
-        
-        games_only = [g for (g, _) in matches]
-        mapped = self._map_games_to_sources(games_only)  # List[Tuple[GameData, str]]
-        game_to_source: Dict["GameData", str] = {game: source for (game, source) in mapped}
-        
-        results_with_ref: List[Tuple["GameData", str, int]] = []
-        for game, ref_ply in matches:
-            source_name = game_to_source.get(game)
-            if not source_name:
-                continue
-            results_with_ref.append((game, source_name, ref_ply))
-        
-        return results_with_ref
+        matches = games_for_endgame_filter(
+            analyzed_games=getattr(self, "_current_analyzed_games", []) or [],
+            summaries=getattr(self, "current_game_summaries", []) or [],
+            raw_type=raw_type,
+            group_key=group_key,
+        )
+        return self._attach_sources_and_ply(matches)
+
 
     def get_top_best_games_summary(self, max_best: int) -> Tuple[int, Optional[float], Optional[float]]:
         """Return count and accuracy range for the best-performing games."""
@@ -1710,6 +1266,7 @@ class PlayerStatsController(QObject):
         self._current_analyzed_games = []
         self._last_analyzed_games = []
         self._session_precomputed_moves = []
+        self._clear_opening_tree_cache()
         self.stats_unavailable.emit(reason)
     
     # Source and player selection management
@@ -1937,6 +1494,7 @@ class PlayerStatsController(QObject):
             self._session_precomputed_moves = list(session_moves)
         else:
             self._session_precomputed_moves = []
+        self._clear_opening_tree_cache()
         self.stats_updated.emit(
             stats, patterns, summaries, self.current_repeated_position_patterns
         )

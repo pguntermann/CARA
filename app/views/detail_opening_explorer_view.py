@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from app.controllers.opening_explorer_controller import OpeningExplorerController
 from app.models.game_model import GameModel
 from app.services.opening_encyclopedia_service import OpeningEncyclopediaService
 from app.services.opening_service import (
@@ -194,19 +195,6 @@ def _make_encyclopedia_button(
     return btn
 
 
-def _format_san_line(sans: Sequence[str]) -> str:
-    """Format SAN plies as a compact move list (1.e4 e5 2.Nf3 …)."""
-    if not sans:
-        return "Start"
-    parts: List[str] = []
-    for i, san in enumerate(sans):
-        if i % 2 == 0:
-            parts.append(f"{(i // 2) + 1}.{san}")
-        else:
-            parts.append(san)
-    return " ".join(parts)
-
-
 class _FlowWrap(QWidget):
     """Wrapping flow container (chips or gallery cards) with no scrollbar / frame.
 
@@ -314,12 +302,14 @@ class DetailOpeningExplorerView(QWidget):
         game_model: Optional[GameModel] = None,
         game_controller=None,
         opening_service: Optional[OpeningService] = None,
+        explorer_controller: Optional[OpeningExplorerController] = None,
     ) -> None:
         super().__init__()
         self.config = config
         self._game_model: Optional[GameModel] = None
         self._game_controller = None
         self._opening_service = opening_service
+        self._explorer_controller = explorer_controller
         self._encyclopedia_service = OpeningEncyclopediaService.get_instance(config)
         self._path_show_all = False
         self._last_game_id: Any = None
@@ -335,6 +325,13 @@ class DetailOpeningExplorerView(QWidget):
         self._refresh_timer.timeout.connect(self.refresh)
         self._load_config()
         self._setup_ui()
+        if self._explorer_controller is None:
+            self._explorer_controller = OpeningExplorerController(
+                config,
+                game_model=game_model,
+                game_controller=game_controller,
+                opening_service=opening_service,
+            )
         if game_controller is not None:
             self.set_game_controller(game_controller)
         if game_model is not None:
@@ -960,6 +957,8 @@ class DetailOpeningExplorerView(QWidget):
             except TypeError:
                 pass
         self._game_model = model
+        if self._explorer_controller is not None:
+            self._explorer_controller.set_game_model(model)
         if model is not None:
             model.active_game_changed.connect(self._on_game_or_ply_changed)
             model.active_move_changed.connect(self._on_game_or_ply_changed)
@@ -970,11 +969,27 @@ class DetailOpeningExplorerView(QWidget):
         self._game_controller = game_controller
         if game_controller is not None and self._opening_service is None:
             self._opening_service = getattr(game_controller, "opening_service", None)
+        if self._explorer_controller is not None:
+            self._explorer_controller.set_game_controller(game_controller)
+            if self._opening_service is not None:
+                self._explorer_controller.set_opening_service(self._opening_service)
         self._connect_board_signals()
         self._request_refresh()
 
     def set_opening_service(self, opening_service: OpeningService) -> None:
         self._opening_service = opening_service
+        if self._explorer_controller is not None:
+            self._explorer_controller.set_opening_service(opening_service)
+        self._request_refresh()
+
+    def set_explorer_controller(self, explorer_controller: OpeningExplorerController) -> None:
+        self._explorer_controller = explorer_controller
+        if self._game_model is not None:
+            explorer_controller.set_game_model(self._game_model)
+        if self._game_controller is not None:
+            explorer_controller.set_game_controller(self._game_controller)
+        if self._opening_service is not None:
+            explorer_controller.set_opening_service(self._opening_service)
         self._request_refresh()
 
     def _board_model(self):
@@ -1083,7 +1098,9 @@ class DetailOpeningExplorerView(QWidget):
         return id(game)
 
     def _maybe_reset_path_prefs_for_game(self, game) -> None:
-        game_id = self._game_identity(game)
+        self._maybe_reset_path_prefs_for_game_id(self._game_identity(game))
+
+    def _maybe_reset_path_prefs_for_game_id(self, game_id) -> None:
         if game_id != self._last_game_id:
             self._last_game_id = game_id
             self._path_show_all = False
@@ -1202,75 +1219,36 @@ class DetailOpeningExplorerView(QWidget):
         self._current_path_row = None
         self._focused_continuation = None
 
-        if self._opening_service is None:
+        snapshot = (
+            self._explorer_controller.build_snapshot()
+            if self._explorer_controller is not None
+            else None
+        )
+        if snapshot is None or not snapshot.has_content:
             self._set_empty_visible(True)
             return
 
-        # No active game: explore from the current board FEN (paste FEN / empty board).
-        game = self._game_model.active_game if self._game_model else None
-        ply = 0
-        if game is not None and self._game_model is not None:
-            ply = int(self._game_model.get_active_move_ply() or 0)
+        ply = snapshot.ply
+        path = snapshot.path
+        in_book = snapshot.in_book
+        current_display = snapshot.current_display
+        is_flipped = snapshot.is_flipped
+        next_uci = snapshot.next_uci
+        next_san = snapshot.next_san
 
-        self._maybe_reset_path_prefs_for_game(game)
+        self._maybe_reset_path_prefs_for_game_id(snapshot.game_id)
         self._set_empty_visible(False)
         self._path_header_row.setVisible(True)
         self._cont_header.setVisible(True)
         self._path_compact.setVisible(True)
 
-        board_model = self._board_model()
-        is_flipped = bool(board_model.is_flipped) if board_model is not None else False
-
-        if game is not None:
-            pgn = game.pgn or ""
-            fens, sans, ucis = self._opening_service.replay_mainline_to_ply(pgn, ply)
-        else:
-            # Board-only position (e.g. Paste FEN): use that FEN as the explorer root.
-            board_fen = board_model.get_fen() if board_model is not None else chess.Board().fen()
-            fens, sans, ucis = [board_fen], [], []
-            pgn = ""
-
-        path = self._opening_service.build_path_from_replay(fens, sans, ucis)
         # Chevron only for now; board visibility is applied after content exists.
         self._path_toggle.blockSignals(True)
         self._path_toggle.setChecked(self._path_expanded)
         self._path_toggle.blockSignals(False)
         self._path_toggle.setText("▾" if self._path_expanded else "▸")
 
-        current_fen = fens[-1] if fens else chess.Board().fen()
-        current_display = self._opening_service.lookup_opening_display(current_fen)
-        # Starting position is not in ECO tables but is a valid book root with many continuations.
-        if current_display is None and OpeningService.is_standard_start_fen(current_fen):
-            current_display = OPENING_STARTING
-        if current_display is None and path:
-            current_display = path[-1].display
-        in_book = (
-            OpeningService.is_standard_start_fen(current_fen)
-            or self._opening_service.is_book_position(current_fen)
-        )
-        next_uci: Optional[str] = None
-        next_san: Optional[str] = None
-        if game is not None and in_book:
-            _fens_n, sans_n, ucis_n = self._opening_service.replay_mainline_to_ply(pgn, ply + 1)
-            if len(ucis_n) > len(ucis):
-                next_uci = ucis_n[-1]
-                next_san = sans_n[-1] if sans_n else None
-
-        # While out of book, don't keep appending middlegame SANs to the summary —
-        # only show moves through the last book position on the line (rejoins included).
-        if in_book:
-            summary_moves = _format_san_line(sans)
-        else:
-            book_end = self._opening_service.last_in_book_index(fens)
-            summary_moves = _format_san_line(sans[:book_end])
-        # Opening code/name lives on the chip above; keep this line as the move sequence.
-        if in_book:
-            summary = summary_moves
-        elif summary_moves:
-            summary = f"{summary_moves}  ·  Out of book"
-        else:
-            summary = "Out of book"
-        self._path_summary.setText(summary)
+        self._path_summary.setText(snapshot.summary)
         self._set_breadcrumbs(path, ply)
 
         visible_path = path
@@ -1324,8 +1302,8 @@ class DetailOpeningExplorerView(QWidget):
                 show_arrow=self._show_arrows,
                 on_activate=lambda p=step.ply_index: self._navigate_to_ply(p),
                 lichess_url=(
-                    self._opening_service.lichess_url_for_fen(step.fen)
-                    if self._lichess_link_enabled
+                    self._explorer_controller.lichess_url_for_fen(step.fen)
+                    if self._lichess_link_enabled and self._explorer_controller is not None
                     else None
                 ),
                 encyclopedia_display=step.display if encyclopedia_entry is not None else None,
@@ -1383,9 +1361,7 @@ class DetailOpeningExplorerView(QWidget):
             empty.setFont(QFont(self._font_family, int(self._font_size)))
             self._cont_container.addWidget(empty)
         else:
-            conts = self._opening_service.continuations(
-                current_fen, fallback_display=current_display
-            )
+            conts = snapshot.continuations
             if not conts:
                 empty = QLabel("No known book continuations from this position.")
                 empty.setStyleSheet(
