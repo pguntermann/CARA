@@ -5602,20 +5602,28 @@ class DetailPlayerStatsView(QWidget):
         )
         menu.exec(event.globalPos())
     
-    def _get_top_games_summary_for_copy(self):
-        """Get (best_count, best_min_acc, best_max_acc, worst_count, worst_min_acc, worst_max_acc) for clipboard text."""
-        if not self._stats_controller or not self.current_stats:
+    def _build_report_data(self):
+        """Return shared Player Stats sections for clipboard, PDF, and text export."""
+        if not self.current_stats:
             return None
-        ui_config = self.config.get("ui", {})
-        top_games_config = ui_config.get("panels", {}).get("detail", {}).get("player_stats", {}).get("top_games", {})
-        max_best = int(top_games_config.get("max_best", 3))
-        max_worst = int(top_games_config.get("max_worst", 3))
-        try:
-            best_count, best_min_acc, best_max_acc = self._stats_controller.get_top_best_games_summary(max_best)
-            worst_count, worst_min_acc, worst_max_acc = self._stats_controller.get_top_worst_games_summary(max_worst, max_best)
-            return (best_count, best_min_acc, best_max_acc, worst_count, worst_min_acc, worst_max_acc)
-        except Exception:
-            return None
+        patterns = self._visible_error_patterns()
+        repeated = getattr(self, "current_repeated_position_patterns", None) or []
+        if self._stats_controller is not None:
+            return self._stats_controller.build_report_data(
+                stats=self.current_stats,
+                patterns=patterns,
+                repeated_position_patterns=repeated,
+                section_visibility=self._section_visibility_prefs,
+            )
+        from app.services.player_stats_report_data import build_player_stats_report_data
+
+        return build_player_stats_report_data(
+            config=self.config,
+            stats=self.current_stats,
+            patterns=patterns,
+            repeated_position_patterns=repeated,
+            section_visibility=self._section_visibility_prefs,
+        )
 
     def _copy_section_to_clipboard(self, section_name: str) -> None:
         """Copy a specific section to clipboard.
@@ -5627,12 +5635,14 @@ class DetailPlayerStatsView(QWidget):
             return
         
         from app.utils.player_stats_text_formatter import PlayerStatsTextFormatter
-        current_player = self._stats_controller.get_current_player() if self._stats_controller else None
-        top_games_summary = self._get_top_games_summary_for_copy() if section_name == "Top Games" else None
+        report = self._build_report_data()
+        if report is None:
+            return
+        current_player = report.player_name
+        top_games_summary = report.top_games_summary if section_name == "Top Games" else None
 
-        # Special handling for Opening tree: build summary from controller tree data
         if section_name == "Opening tree":
-            opening_tree_summary_lines = self._build_opening_tree_summary_lines()
+            opening_tree_summary_lines = report.opening_tree_summary_lines
             if opening_tree_summary_lines:
                 title = "Opening tree (first 2 moves)"
                 header = [title, "=" * len(title), ""]
@@ -5641,12 +5651,12 @@ class DetailPlayerStatsView(QWidget):
                 text = "\n".join([section_name, "=" * len(section_name), ""])
         else:
             text = PlayerStatsTextFormatter.format_section(
-                self.current_stats,
+                report.stats,
                 (
-                    self._visible_error_patterns()
+                    report.patterns
                     if section_name == "Error Patterns"
                     else (
-                        getattr(self, "current_repeated_position_patterns", None) or []
+                        report.repeated_position_patterns
                         if section_name == "Repeated Position Errors"
                         else self.current_patterns
                     )
@@ -5664,148 +5674,17 @@ class DetailPlayerStatsView(QWidget):
             if self._stats_controller:
                 self._stats_controller.set_status(f"Copied '{section_name}' section to clipboard")
     
-    def _build_opening_tree_summary_lines(self) -> List[str]:
-        """Build compact text summary lines for the opening tree (first two plies)."""
-        lines: List[str] = []
-        if not self._stats_controller:
-            return lines
-        try:
-            # Reuse the same config-driven depth and min_games as the UI tree
-            ui_config = self.config.get("ui", {})
-            panel_config = ui_config.get("panels", {}).get("detail", {})
-            player_stats_config = panel_config.get("player_stats", {})
-            tree_config = player_stats_config.get("opening_tree", {})
-            max_depth = int(tree_config.get("max_depth", 12))
-            min_games = int(tree_config.get("min_games", 1))
-            opening_tree = self._stats_controller.get_opening_tree(
-                max_depth=max_depth, min_games=min_games
-            )
-            # We only care about the first 2 plies (root moves + replies)
-            root_children = opening_tree.get("children", {}) or {}
-            if not root_children:
-                return lines
-            # Sort root moves by total games descending
-            sorted_roots = sorted(
-                root_children.items(),
-                key=lambda kv: kv[1].get("games", 0),
-                reverse=True,
-            )
-            for san_root, root_node in sorted_roots:
-                total_games = int(root_node.get("games", 0) or 0)
-                if total_games <= 0:
-                    continue
-                white_games = int(root_node.get("white_games", 0) or 0)
-                black_games = int(root_node.get("black_games", 0) or 0)
-                game_acc_sum = float(root_node.get("game_accuracy_sum", 0.0) or 0.0)
-                game_acc_count = int(root_node.get("game_accuracy_count", 0) or 0)
-                phase_acc_sum = float(root_node.get("opening_accuracy_sum", 0.0) or 0.0)
-                phase_acc_count = int(root_node.get("opening_accuracy_count", 0) or 0)
-                game_acc = game_acc_sum / float(game_acc_count) if game_acc_count > 0 else None
-                phase_acc = phase_acc_sum / float(phase_acc_count) if phase_acc_count > 0 else None
-
-                # Build label with optional ECO / opening name
-                eco = root_node.get("eco")
-                opening_name = root_node.get("opening_name")
-                games_suffix = "" if total_games == 1 else "s"
-                base_label = (
-                    f"1. {san_root} — {total_games} game{games_suffix} "
-                    f"({white_games} as White, {black_games} as Black)"
-                )
-                if opening_name and eco:
-                    root_label = f"{base_label}, {opening_name} ({eco})"
-                elif opening_name:
-                    root_label = f"{base_label}, {opening_name}"
-                else:
-                    root_label = base_label
-
-                if game_acc is not None and phase_acc is not None:
-                    root_label += f", Game Acc {game_acc:.1f}%, Phase Acc {phase_acc:.1f}%"
-                lines.append(root_label)
-
-                # Child replies (second ply)
-                child_nodes = root_node.get("children", {}) or {}
-                if not child_nodes:
-                    continue
-                # Sort replies by games descending and limit to a few
-                sorted_replies = sorted(
-                    child_nodes.items(),
-                    key=lambda kv: kv[1].get("games", 0),
-                    reverse=True,
-                )
-                max_replies = 3
-                for idx, (san_reply, reply_node) in enumerate(sorted_replies):
-                    if idx >= max_replies:
-                        break
-                    reply_games = int(reply_node.get("games", 0) or 0)
-                    if reply_games <= 0:
-                        continue
-                    reply_game_acc_sum = float(reply_node.get("game_accuracy_sum", 0.0) or 0.0)
-                    reply_game_acc_count = int(reply_node.get("game_accuracy_count", 0) or 0)
-                    reply_phase_acc_sum = float(reply_node.get("opening_accuracy_sum", 0.0) or 0.0)
-                    reply_phase_acc_count = int(reply_node.get("opening_accuracy_count", 0) or 0)
-                    reply_game_acc = (
-                        reply_game_acc_sum / float(reply_game_acc_count)
-                        if reply_game_acc_count > 0
-                        else None
-                    )
-                    reply_phase_acc = (
-                        reply_phase_acc_sum / float(reply_phase_acc_count)
-                        if reply_phase_acc_count > 0
-                        else None
-                    )
-                    reply_eco = reply_node.get("eco")
-                    reply_name = reply_node.get("opening_name")
-                    games_suffix_reply = "" if reply_games == 1 else "s"
-                    if reply_name and reply_eco:
-                        reply_label = (
-                            f"  ... {san_reply} — {reply_games} game{games_suffix_reply} — "
-                            f"{reply_name} ({reply_eco})"
-                        )
-                    elif reply_name:
-                        reply_label = (
-                            f"  ... {san_reply} — {reply_games} game{games_suffix_reply} — "
-                            f"{reply_name}"
-                        )
-                    elif reply_eco:
-                        reply_label = (
-                            f"  ... {san_reply} — {reply_games} game{games_suffix_reply} — "
-                            f"{reply_eco}"
-                        )
-                    else:
-                        reply_label = (
-                            f"  ... {san_reply} — {reply_games} game{games_suffix_reply}"
-                        )
-                    if reply_game_acc is not None and reply_phase_acc is not None:
-                        reply_label += (
-                            f", Game Acc {reply_game_acc:.1f}%, Phase Acc {reply_phase_acc:.1f}%"
-                        )
-                    lines.append(reply_label)
-        except Exception:
-            lines = []
-        return lines
-    
     def _copy_full_stats_to_clipboard(self) -> None:
         """Copy the full stats to clipboard."""
         if not self.current_stats:
             return
         
         from app.utils.player_stats_text_formatter import PlayerStatsTextFormatter
-        current_player = self._stats_controller.get_current_player() if self._stats_controller else None
-        top_games_summary = self._get_top_games_summary_for_copy()
-        # Build a compact opening tree summary (first two plies) for text export
-        opening_tree_summary_lines: List[str] = self._build_opening_tree_summary_lines()
-
-        text = PlayerStatsTextFormatter.format_full_stats(
-            self.current_stats,
-            self._visible_error_patterns(),
-            current_player or "Player",
-            top_games_summary=top_games_summary,
-            opening_tree_summary_lines=opening_tree_summary_lines if opening_tree_summary_lines else None,
-            section_visibility=self._section_visibility_prefs,
-            repeated_position_patterns=getattr(
-                self, "current_repeated_position_patterns", None
-            )
-            or [],
+        report = self._build_report_data()
+        if report is None:
+            return
+        text = PlayerStatsTextFormatter.format_report(
+            report,
             clock_time_config=self.config["clock_time"],
         )
         
@@ -5827,9 +5706,10 @@ class DetailPlayerStatsView(QWidget):
             default_player_stats_pdf_filename,
         )
 
-        current_player = (
-            self._stats_controller.get_current_player() if self._stats_controller else None
-        ) or "Player"
+        report = self._build_report_data()
+        if report is None:
+            return
+        current_player = report.player_name or "Player"
         suggested = default_player_stats_pdf_filename(current_player)
         path, _ = QFileDialog.getSaveFileName(
             self,
@@ -5840,94 +5720,10 @@ class DetailPlayerStatsView(QWidget):
         if not path:
             return
 
-        profile_name = None
-        if self._stats_controller is not None:
-            try:
-                profile_name = self._stats_controller.get_player_stats_active_profile()
-            except Exception:
-                profile_name = None
-
         try:
-            opening_tree_data = None
-            games_by_performance = None
-            significant_moves = None
-            if self._stats_controller:
-                try:
-                    ui_config = self.config.get("ui", {})
-                    panel_config = ui_config.get("panels", {}).get("detail", {})
-                    player_stats_config = panel_config.get("player_stats", {})
-                    tree_config = player_stats_config.get("opening_tree", {})
-                    max_depth = int(tree_config.get("max_depth", 12))
-                    min_games = int(tree_config.get("min_games", 1))
-                    opening_tree_data = self._stats_controller.get_opening_tree(
-                        max_depth=max_depth, min_games=min_games
-                    )
-                except Exception:
-                    opening_tree_data = None
-                try:
-                    top_games_config = (
-                        self.config.get("ui", {})
-                        .get("panels", {})
-                        .get("detail", {})
-                        .get("player_stats", {})
-                        .get("top_games", {})
-                    )
-                    max_best = int(top_games_config.get("max_best", 3))
-                    max_worst = int(top_games_config.get("max_worst", 3))
-                    games_by_performance = (
-                        self._stats_controller.get_games_by_performance_for_report(
-                            max_best, max_worst
-                        )
-                    )
-                except Exception:
-                    games_by_performance = None
-                try:
-                    ps_cfg = (
-                        self.config.get("ui", {})
-                        .get("panels", {})
-                        .get("detail", {})
-                        .get("player_stats", {})
-                    )
-                    sig_cfg = ps_cfg.get("significant_moves", {}) or {}
-                    pdf_cap = int(
-                        (ps_cfg.get("pdf_report", {}) or {}).get(
-                            "max_significant_moves_per_category", 5
-                        )
-                    )
-                    def _cap(section_key: str, legacy_key: Optional[str] = None) -> int:
-                        section = sig_cfg.get(section_key) or (
-                            ps_cfg.get(legacy_key, {}) if legacy_key else {}
-                        )
-                        ui_max = int((section or {}).get("max_moves", 999))
-                        return max(0, min(ui_max, pdf_cap))
-
-                    significant_moves = (
-                        self._stats_controller.get_significant_moves_for_report(
-                            max_brilliant=_cap("brilliant_moves", "brilliant_moves"),
-                            max_misses=_cap("misses"),
-                            max_blunders=_cap("blunders"),
-                            max_pressure_blunders=_cap("pressure_blunders"),
-                        )
-                    )
-                except Exception:
-                    significant_moves = None
-
             PlayerStatsPDFService(self.config).export(
                 path,
-                stats=self.current_stats,
-                patterns=self._visible_error_patterns(),
-                player_name=current_player,
-                section_visibility=self._section_visibility_prefs,
-                profile_name=profile_name,
-                top_games_summary=self._get_top_games_summary_for_copy(),
-                games_by_performance=games_by_performance,
-                significant_moves=significant_moves,
-                opening_tree_summary_lines=self._build_opening_tree_summary_lines() or None,
-                opening_tree_data=opening_tree_data,
-                repeated_position_patterns=getattr(
-                    self, "current_repeated_position_patterns", None
-                )
-                or [],
+                report=report,
             )
             if self._stats_controller:
                 self._stats_controller.set_status(f"PDF report saved: {path}")

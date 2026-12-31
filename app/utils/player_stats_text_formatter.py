@@ -51,6 +51,22 @@ class PlayerStatsTextFormatter:
             return True
         return bool(section_visibility.get(section_id, True))
 
+    is_section_visible_for_export = _is_section_visible_for_export
+
+    @staticmethod
+    def format_report(report: Any, *, clock_time_config: Dict[str, Any]) -> str:
+        """Format a shared Player Stats report payload as text."""
+        return PlayerStatsTextFormatter.format_full_stats(
+            report.stats,
+            report.patterns,
+            report.player_name,
+            top_games_summary=report.top_games_summary,
+            opening_tree_summary_lines=report.opening_tree_summary_lines or None,
+            section_visibility=report.section_visibility,
+            repeated_position_patterns=report.repeated_position_patterns,
+            clock_time_config=clock_time_config,
+        )
+
     @staticmethod
     def format_full_stats(
         stats: "AggregatedPlayerStats",
@@ -798,4 +814,9 @@ class PlayerStatsTextFormatter:
             lines.append("")
         
         return lines
+
+    format_top_games = _format_top_games
+    format_accuracy_over_time = _format_accuracy_over_time
+    format_move_quality_over_time = _format_move_quality_over_time
+    format_acpl_phase_over_time = _format_acpl_phase_over_time
 

@@ -20,6 +20,10 @@ from app.services.progress_service import ProgressService
 from app.controllers.game_controller import GameController
 from app.services.logging_service import LoggingService
 from app.services.opening_service import OpeningService
+from app.services.player_stats_report_data import (
+    PlayerStatsReportData,
+    build_player_stats_report_data,
+)
 from app.services.player_stats_tree_service import (
     build_opening_tree,
     games_for_endgame_filter,
@@ -1065,6 +1069,26 @@ class PlayerStatsController(QObject):
             for cpl, acc, game in worst_slice
         ]
         return {"best": best_rows, "worst": worst_rows}
+
+    def build_report_data(
+        self,
+        *,
+        stats: Any,
+        patterns: List[Any],
+        repeated_position_patterns: Optional[List[Any]] = None,
+        section_visibility: Optional[Dict[str, bool]] = None,
+        player_name: Optional[str] = None,
+    ) -> PlayerStatsReportData:
+        """Assemble shared Player Stats sections for view, PDF, and text export."""
+        return build_player_stats_report_data(
+            config=self.config,
+            stats=stats,
+            patterns=patterns,
+            repeated_position_patterns=repeated_position_patterns,
+            stats_controller=self,
+            player_name=player_name,
+            section_visibility=section_visibility,
+        )
 
     def get_last_unavailable_reason(self) -> str:
         """Get the most recent reason for unavailability."""
