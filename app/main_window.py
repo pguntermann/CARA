@@ -1312,6 +1312,27 @@ class MainWindow(QMainWindow):
         if hasattr(self, 'rotate_action'):
             self.rotate_action.setChecked(is_flipped)
     
+    def _on_use_3d_board_changed(self, use_3d: bool) -> None:
+        """Keep the Board menu 3D toggle and zoom shortcut actions in sync with the model."""
+        self._update_use_3d_board_action_state(use_3d)
+
+    def _update_use_3d_board_action_state(self, use_3d: bool) -> None:
+        """Update the 3D board menu toggle and zoom shortcut action enabled state."""
+        if hasattr(self, "use_3d_board_action"):
+            self.use_3d_board_action.setChecked(bool(use_3d))
+        enabled = bool(use_3d)
+        if hasattr(self, "board_3d_zoom_in_action"):
+            self.board_3d_zoom_in_action.setEnabled(enabled)
+        if hasattr(self, "board_3d_zoom_out_action"):
+            self.board_3d_zoom_out_action.setEnabled(enabled)
+
+    def _zoom_3d_board(self, steps: float) -> None:
+        """Zoom the 3D board camera from a shortcut action."""
+        if hasattr(self, "main_panel") and hasattr(self.main_panel, "chessboard_view"):
+            chessboard = getattr(self.main_panel.chessboard_view, "chessboard", None)
+            if chessboard is not None and hasattr(chessboard, "zoom_3d_board"):
+                chessboard.zoom_3d_board(steps)
+
     def _on_enable_board_animations_toggled(self, checked: bool) -> None:
         """Handle Board → Enable board animations toggle."""
         self._update_board_visibility_setting("enable_board_animations", checked)

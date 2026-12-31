@@ -123,6 +123,11 @@ class UserSettingsController:
             window.highlight_annotated_moves_action.setChecked(highlight_annotated_moves)
         
         # ===== BOARD MENU SETTINGS (in menu order) =====
+        use_3d_board = bool(board_visibility.get("use_3d_board", False))
+        board_model.set_use_3d_board(use_3d_board)
+        if hasattr(window, "_update_use_3d_board_action_state"):
+            window._update_use_3d_board_action_state(use_3d_board)
+
         # Show Game Info
         show_game_info = board_visibility.get("show_game_info", True)
         board_model.set_show_game_info(show_game_info)

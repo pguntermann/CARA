@@ -324,6 +324,14 @@ class AppController:
         status = "Board flipped (rotated 180°)" if is_flipped else "Board unflipped (normal orientation)"
         self.set_status(status)
 
+    def toggle_3d_board(self) -> None:
+        """Toggle between the 2D and 3D chessboard views."""
+        self.board_controller.toggle_use_3d_board()
+        use_3d = self.board_controller.get_board_model().use_3d_board
+        self._update_board_visibility_setting("use_3d_board", use_3d)
+        status = "3D board shown" if use_3d else "2D board shown"
+        self.set_status(status)
+
     def _update_board_visibility_setting(self, key: str, value: Any) -> None:
         """Persist a board-visibility option into the in-memory user settings model."""
         self.user_settings_service.update_board_visibility({key: value})

@@ -28,6 +28,27 @@ def setup_board_menu(mw, menu_bar: QMenuBar) -> None:
     mw.enable_board_animations_action.triggered.connect(mw._on_enable_board_animations_toggled)
     board_menu.addAction(mw.enable_board_animations_action)
 
+    use_3d_board = board_visibility.get("use_3d_board", False)
+    mw.use_3d_board_action = QAction("3D Board", mw)
+    mw.use_3d_board_action.setCheckable(True)
+    mw.use_3d_board_action.setChecked(bool(use_3d_board))
+    mw.use_3d_board_action.triggered.connect(mw.controller.toggle_3d_board)
+    board_menu.addAction(mw.use_3d_board_action)
+
+    # Not shown in the Board menu; Keyboard Shortcuts still lists and binds them.
+    mw.board_3d_zoom_in_action = QAction("3D Board Zoom In", mw)
+    mw.board_3d_zoom_in_action.setShortcut(QKeySequence("+"))
+    mw.board_3d_zoom_in_action.triggered.connect(lambda: mw._zoom_3d_board(1.0))
+
+    mw.board_3d_zoom_out_action = QAction("3D Board Zoom Out", mw)
+    mw.board_3d_zoom_out_action.setShortcut(QKeySequence("-"))
+    mw.board_3d_zoom_out_action.triggered.connect(lambda: mw._zoom_3d_board(-1.0))
+
+    mw.extra_shortcut_actions = [
+        ("Board", mw.board_3d_zoom_in_action),
+        ("Board", mw.board_3d_zoom_out_action),
+    ]
+
     board_menu.addSeparator()
 
     # Unbound by default; assignable in Keyboard Shortcuts.
@@ -186,6 +207,7 @@ def setup_board_menu(mw, menu_bar: QMenuBar) -> None:
 
     board_model = mw.controller.get_board_controller().get_board_model()
     board_model.flip_state_changed.connect(mw._on_board_flip_state_changed)
+    board_model.use_3d_board_changed.connect(mw._on_use_3d_board_changed)
     board_model.coordinates_visibility_changed.connect(mw._on_coordinates_visibility_changed)
     board_model.turn_indicator_visibility_changed.connect(mw._on_turn_indicator_visibility_changed)
     board_model.castling_rights_widget_visibility_changed.connect(
@@ -219,6 +241,7 @@ def setup_board_menu(mw, menu_bar: QMenuBar) -> None:
     )
 
     mw._update_rotate_action_state(board_model.is_flipped)
+    mw._update_use_3d_board_action_state(board_model.use_3d_board)
     mw._update_coordinates_action_state(board_model.show_coordinates)
     mw._update_turn_indicator_action_state(board_model.show_turn_indicator)
     mw._update_castling_rights_widget_action_state(board_model.show_castling_rights_widget)

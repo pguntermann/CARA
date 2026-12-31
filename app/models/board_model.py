@@ -53,6 +53,7 @@ class BoardModel(QObject):
     hide_other_arrows_during_plan_exploration_changed = pyqtSignal(bool)  # Emitted when hide other arrows setting changes
     widget_layout_changed = pyqtSignal()  # Emitted when board chrome widgets change side or order
     widget_layout_lock_changed = pyqtSignal(bool)  # Emitted when chrome drag-and-drop is locked or unlocked
+    use_3d_board_changed = pyqtSignal(bool)  # Emitted when the 2D/3D board view changes
     
     def __init__(self, fen: Optional[str] = None) -> None:
         """Initialize the board model.
@@ -92,6 +93,7 @@ class BoardModel(QObject):
         self._hide_other_arrows_during_plan_exploration: bool = False  # Track if other arrows should be hidden during plan exploration
         self._widget_layout: Dict[str, Dict[str, Any]] = default_layout()
         self._lock_widget_layout = False
+        self._use_3d_board = False
     
     @property
     def board(self) -> chess.Board:
@@ -769,4 +771,20 @@ class BoardModel(QObject):
         # (in case the active plan state changed)
         if old_value != hide:
             self.hide_other_arrows_during_plan_exploration_changed.emit(hide)
+
+    @property
+    def use_3d_board(self) -> bool:
+        """Return whether the 3D board view is active."""
+        return self._use_3d_board
+
+    def set_use_3d_board(self, use_3d: bool) -> None:
+        """Set whether the 3D board view is active."""
+        use_3d = bool(use_3d)
+        if self._use_3d_board != use_3d:
+            self._use_3d_board = use_3d
+            self.use_3d_board_changed.emit(use_3d)
+
+    def toggle_use_3d_board(self) -> None:
+        """Toggle between the 2D and 3D board views."""
+        self.set_use_3d_board(not self._use_3d_board)
 

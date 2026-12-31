@@ -120,6 +120,11 @@ class ChessBoardWidget(QWidget):
         self.castling_rights_widget.setParent(self)
         self.castling_rights_widget.setVisible(False)
         self._setup_chrome_drag()
+
+        from app.views.widgets.chessboard_3d_widget import ChessBoard3DWidget
+        self.board_3d_widget = ChessBoard3DWidget(self.config, self)
+        self.board_3d_widget.setVisible(False)
+        self._use_3d_board = False
         
         # Create positional heat-map overlay (will be set later via set_positional_heatmap_model)
         self.positional_heatmap_overlay = None
@@ -257,6 +262,9 @@ class ChessBoardWidget(QWidget):
         from app.services.user_settings_service import UserSettingsService
         board_visibility = UserSettingsService.get_instance().get_settings().get('board_visibility', {})
         self.board_animations_user_enabled = bool(board_visibility.get('enable_board_animations', True))
+        if hasattr(self, "board_3d_widget") and self.board_3d_widget is not None:
+            self.board_3d_widget.config = self.config
+            self.board_3d_widget.reload_config()
         
         # Turn indicator
         indicator_config = board_config.get('turn_indicator', {})
@@ -542,7 +550,7 @@ class ChessBoardWidget(QWidget):
         eval_bar_visible = self.evaluation_bar and self.evaluation_bar.isVisible()
         material_widget_visible = self.material_widget and self.material_widget.isVisible()
         game_tags_widget_visible = self.game_tags_widget and self.game_tags_widget.isVisible()
-        coordinates_visible = self.show_coordinates
+        coordinates_visible = self._uses_outside_coordinates()
         chrome_visibility = self._chrome_visibility()
         layout_key = layout_fingerprint(self._widget_layout)
         game_tags_extent = self._game_tags_extent()
@@ -894,7 +902,7 @@ class ChessBoardWidget(QWidget):
                 left = thickness
             else:
                 right = thickness
-        coord = self.coord_border_width if self.show_coordinates else 0
+        coord = self._coordinate_extent()
         border = self._effective_border_size()
         usable = self.width() - self.padding[0] - self.padding[2] - left - right - coord - border * 2
         return max(1, usable)
@@ -924,6 +932,7 @@ class ChessBoardWidget(QWidget):
         self._invalidate_cache()
         self._calculate_board_dimensions()
         self._apply_chrome_layout()
+        self._sync_3d_board_geometry()
         self.update()
 
     def _apply_chrome_layout(self) -> None:
@@ -1309,9 +1318,15 @@ class ChessBoardWidget(QWidget):
         x, y, w, h = self._turn_indicator_rect
         return QRect(int(x), int(y), int(w), int(h)).contains(pos)
 
+    def _uses_outside_coordinates(self) -> bool:
+        """Return True when the 2D board reserves an outside coordinate strip."""
+        if not self.show_coordinates:
+            return False
+        return not getattr(self, "_use_3d_board", False)
+
     def _coordinate_extent(self) -> int:
         """Width of the rank/file coordinate strip, or 0 when coordinates are hidden."""
-        return int(self.coord_border_width) if self.show_coordinates else 0
+        return int(self.coord_border_width) if self._uses_outside_coordinates() else 0
 
     def _board_group_edges(self) -> Tuple[int, int, int, int]:
         dims = self._calculate_board_dimensions()
@@ -1686,7 +1701,7 @@ class ChessBoardWidget(QWidget):
         start_y = dims['start_y']
         coord_border_start = dims['coord_border_start']
         board_border_start = dims['board_border_start']
-        coord_border_width = self.coord_border_width if self.show_coordinates else 0
+        coord_border_width = self._coordinate_extent()
         border_size = dims.get('border_size', self._effective_border_size())
         border_color_rgb = self._effective_border_color()
         light_rgb = self._effective_light_square_color()
@@ -1719,6 +1734,32 @@ class ChessBoardWidget(QWidget):
             return
 
         snapshotting = self._painting_flip_snapshot
+        use_3d = (
+            not snapshotting
+            and getattr(self, "board_3d_widget", None) is not None
+            and self.board_3d_widget.isVisible()
+        )
+        if use_3d:
+            board_3d = (
+                self.config.get("ui", {})
+                .get("panels", {})
+                .get("main", {})
+                .get("board", {})
+                .get("board_3d", {})
+            )
+            bg = board_3d["background_color"]
+            painter.fillRect(
+                QRect(
+                    board_border_start,
+                    start_y - border_size,
+                    self.board_size + border_size * 2,
+                    self.board_size + border_size * 2,
+                ),
+                QBrush(QColor(int(bg[0]), int(bg[1]), int(bg[2]))),
+            )
+            if self.show_turn_indicator:
+                self._draw_turn_indicator(painter)
+            return
         
         # Draw border
         if border_size > 0:
@@ -2663,6 +2704,7 @@ class ChessBoardWidget(QWidget):
                 col = file
             
             self.board[row][col] = (color, piece_type)
+        self._sync_3d_board_state()
     
     def _load_standard_starting_position(self) -> None:
         """Load standard chess starting position (fallback)."""
@@ -2708,6 +2750,8 @@ class ChessBoardWidget(QWidget):
                     self._board_model.flip_state_changed.disconnect(self._on_flip_state_changed)
                 if hasattr(self._board_model, 'hide_other_arrows_during_plan_exploration_changed'):
                     self._board_model.hide_other_arrows_during_plan_exploration_changed.disconnect(self._on_hide_other_arrows_during_plan_exploration_changed)
+                if hasattr(self._board_model, 'use_3d_board_changed'):
+                    self._board_model.use_3d_board_changed.disconnect(self._on_use_3d_board_changed)
             except TypeError:
                 # Signal was not connected, ignore
                 pass
@@ -2751,6 +2795,8 @@ class ChessBoardWidget(QWidget):
             model.widget_layout_lock_changed.connect(self._on_widget_layout_lock_changed)
         if hasattr(model, 'turn_changed'):
             model.turn_changed.connect(self._on_turn_changed)
+        if hasattr(model, "use_3d_board_changed"):
+            model.use_3d_board_changed.connect(self._on_use_3d_board_changed)
         
         # Initialize view with current model state
         self._load_position_from_model()
@@ -2793,6 +2839,8 @@ class ChessBoardWidget(QWidget):
             self.set_widget_layout(model.widget_layout)
         if hasattr(model, "lock_widget_layout"):
             self.set_widget_layout_locked(model.lock_widget_layout)
+        if hasattr(model, "use_3d_board"):
+            self.set_use_3d_board(model.use_3d_board)
         
         # Connect material widget to board model
         self.material_widget.set_board_model(model)
@@ -2826,6 +2874,7 @@ class ChessBoardWidget(QWidget):
         )
 
         self._load_position_from_model()
+        self._sync_3d_board_state()
         self._refresh_clock_widgets()
         self._apply_chrome_layout()
 
@@ -2929,7 +2978,74 @@ class ChessBoardWidget(QWidget):
         if not self.board_animations_user_enabled:
             self._stop_piece_move_animation()
             self._abort_flip_animation(apply_model=True)
+            self._load_position_from_model()
             self.update()
+
+    def set_use_3d_board(self, use_3d: bool) -> None:
+        """Show or hide the 3D board surface."""
+        widget = getattr(self, "board_3d_widget", None)
+        if widget is None:
+            return
+        widget.setVisible(bool(use_3d))
+        self._use_3d_board = bool(use_3d)
+        self._invalidate_cache()
+        self._sync_3d_board_state()
+        if self._animating_pieces:
+            self._sync_3d_move_animation()
+        self._sync_3d_board_geometry()
+        overlay = getattr(self, "positional_heatmap_overlay", None)
+        if overlay is not None:
+            if use_3d:
+                overlay.hide()
+            elif overlay.model is not None and overlay.model.is_visible:
+                overlay.show()
+        if use_3d:
+            widget.raise_()
+        self.update()
+
+    def _on_heatmap_visibility_changed_for_3d(self, visible: bool) -> None:
+        overlay = getattr(self, "positional_heatmap_overlay", None)
+        widget = getattr(self, "board_3d_widget", None)
+        if overlay is None or widget is None or not widget.isVisible():
+            return
+        overlay.hide()
+        widget.raise_()
+
+    def zoom_3d_board(self, steps: float) -> None:
+        """Zoom the 3D board camera. Positive steps zoom in."""
+        widget = getattr(self, "board_3d_widget", None)
+        if widget is None or not widget.isVisible():
+            return
+        widget.zoom_steps(steps)
+
+    def _on_use_3d_board_changed(self, use_3d: bool) -> None:
+        self.set_use_3d_board(use_3d)
+
+    def _sync_3d_board_state(self) -> None:
+        widget = getattr(self, "board_3d_widget", None)
+        if widget is None:
+            return
+        if self._board_model is not None:
+            widget.set_board(self._board_model.board)
+            widget.set_flipped(self._board_model.is_flipped)
+        widget.set_show_coordinates(self.show_coordinates)
+
+    def _sync_3d_board_geometry(self) -> None:
+        widget = getattr(self, "board_3d_widget", None)
+        if widget is None:
+            return
+        dims = self._calculate_board_dimensions()
+        border_size = dims.get("border_size", self._effective_border_size())
+        board_size = int(dims["board_size"])
+        self.board_size = board_size
+        widget.setGeometry(
+            int(dims["board_border_start"]),
+            int(dims["start_y"] - border_size),
+            board_size + int(border_size) * 2,
+            board_size + int(border_size) * 2,
+        )
+        if widget.isVisible():
+            widget.raise_()
 
     def _on_flip_state_changed(self, is_flipped: bool) -> None:
         """Handle flip state change from model.
@@ -2952,8 +3068,13 @@ class ChessBoardWidget(QWidget):
 
         self._abort_flip_animation(apply_model=False)
 
+        use_3d = (
+            getattr(self, "board_3d_widget", None) is not None
+            and self.board_3d_widget.isVisible()
+        )
         if (
-            not self.board_flip_animation_enabled
+            use_3d
+            or not self.board_flip_animation_enabled
             or not getattr(self, "board_animations_user_enabled", True)
             or self.board_flip_animation_duration_ms <= 0
             or not self.isVisible()
@@ -3175,6 +3296,7 @@ class ChessBoardWidget(QWidget):
             if 0 <= row < self.square_count and 0 <= col < self.square_count:
                 self.board[row][col] = None
 
+        self._sync_3d_move_animation()
         self._move_animation.stop()
         self._move_animation.setDuration(self.piece_move_animation_duration_ms)
         self._move_animation.start()
@@ -3186,20 +3308,53 @@ class ChessBoardWidget(QWidget):
             self._move_animation.stop()
         self._animating_pieces = []
         self._move_anim_progress = 1.0
+        self._clear_3d_move_animation()
 
     def _on_move_animation_value(self, value: object) -> None:
         try:
             self._move_anim_progress = float(value)
         except (TypeError, ValueError):
             self._move_anim_progress = 1.0
+        self._sync_3d_move_animation()
         self.update()
 
     def _on_move_animation_finished(self) -> None:
         self._animating_pieces = []
         self._move_anim_progress = 1.0
+        self._clear_3d_move_animation()
         self._load_position_from_model()
         self.update()
         self._notify_navigation_settled()
+
+    def _piece_from_animation_key(self, color: str, piece_type: str) -> chess.Piece:
+        type_map = {
+            "p": chess.PAWN,
+            "n": chess.KNIGHT,
+            "b": chess.BISHOP,
+            "r": chess.ROOK,
+            "q": chess.QUEEN,
+            "k": chess.KING,
+        }
+        return chess.Piece(type_map.get(piece_type, chess.PAWN), color == "w")
+
+    def _sync_3d_move_animation(self) -> None:
+        widget = getattr(self, "board_3d_widget", None)
+        if widget is None or not hasattr(widget, "set_move_animation"):
+            return
+        slides = [
+            (
+                self._piece_from_animation_key(anim.color, anim.piece_type),
+                anim.from_square,
+                anim.to_square,
+            )
+            for anim in self._animating_pieces
+        ]
+        widget.set_move_animation(slides, self._move_anim_progress)
+
+    def _clear_3d_move_animation(self) -> None:
+        widget = getattr(self, "board_3d_widget", None)
+        if widget is not None and hasattr(widget, "clear_move_animation"):
+            widget.clear_move_animation()
 
     def _square_to_row_col(self, square: int) -> Tuple[int, int]:
         """Map a chess square to the widget's board row/col (respecting flip)."""
@@ -3227,6 +3382,9 @@ class ChessBoardWidget(QWidget):
             show: True if coordinates should be visible, False otherwise.
         """
         self.show_coordinates = show
+        widget = getattr(self, "board_3d_widget", None)
+        if widget is not None:
+            widget.set_show_coordinates(show)
         self._reflow_chrome()
         # Trigger repaint to update the board with new dimensions
         self.update()
@@ -3506,6 +3664,10 @@ class ChessBoardWidget(QWidget):
                 self.config, model, self
             )
             self.positional_heatmap_overlay.setGeometry(self.rect())
+            model.visibility_changed.connect(self._on_heatmap_visibility_changed_for_3d)
+            if getattr(self, "board_3d_widget", None) is not None and self.board_3d_widget.isVisible():
+                self.positional_heatmap_overlay.hide()
+                self.board_3d_widget.raise_()
         
         # Update overlay when board is resized or repainted
         self.update()
@@ -3705,6 +3867,7 @@ class ChessBoardWidget(QWidget):
             self.positional_heatmap_overlay.setGeometry(self.rect())
         if self._chrome_drop_overlay is not None:
             self._chrome_drop_overlay.setGeometry(self.rect())
+        self._sync_3d_board_geometry()
     
     def _on_game_tags_widget_visibility_changed(self, show: bool) -> None:
         """Handle game tags widget visibility change from model."""

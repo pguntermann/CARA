@@ -1019,6 +1019,105 @@
             "svg_path": "app/resources/chesspieces/scholar",
             "padding_ratio": 0.05
           },
+          "board_3d": {
+            "background_color": [
+              246,
+              238,
+              224
+            ],
+            "msaa_samples": 4,
+            "squares": {
+              "light_color": [
+                246,
+                238,
+                224
+              ],
+              "dark_color": [
+                82,
+                118,
+                95
+              ]
+            },
+            "frame": {
+              "color": [
+                92,
+                64,
+                48
+              ],
+              "width": 0.28,
+              "thickness": 0.1
+            },
+            "coordinates": {
+              "color": {
+                "$ref": "$_COLOR_LINEN_CREAM"
+              },
+              "size": 0.18,
+              "lift": 0.004,
+              "atlas_pixel_size": 64,
+              "font_pixel_size": 46,
+              "alpha_cutoff": 0.12
+            },
+            "geometry": {
+              "square_size": 1.0,
+              "square_thickness": 0.08
+            },
+            "pieces": {
+              "path": "app/resources/chesspieces_3d",
+              "scale": 18.0,
+              "white_color": [
+                209,
+                209,
+                204
+              ],
+              "black_color": [
+                78,
+                78,
+                82
+              ],
+              "knights_face_left": true,
+              "knight_yaw_white_degrees": 180.0,
+              "knight_yaw_black_degrees": 180.0,
+              "knight_straight_yaw_white_degrees": 90.0,
+              "knight_straight_yaw_black_degrees": -90.0
+            },
+            "camera": {
+              "default_yaw_degrees": 0.0,
+              "default_pitch_degrees": 52.0,
+              "default_distance": 13.5,
+              "min_distance": 7.0,
+              "max_distance": 24.0,
+              "rotate_sensitivity": 0.35,
+              "zoom_step": 0.8,
+              "wheel_zoom_step": 0.9,
+              "fov_degrees": 40.0,
+              "near_plane": 0.1,
+              "far_plane": 80.0,
+              "min_pitch_degrees": -80.0,
+              "max_pitch_degrees": 85.0
+            },
+            "light": {
+              "direction": [
+                0.35,
+                -1.0,
+                0.25
+              ],
+              "fill_direction": [
+                -0.55,
+                -0.25,
+                -0.45
+              ],
+              "ambient": 0.35,
+              "diffuse": 0.5,
+              "fill": 0.27,
+              "hemisphere": 0.14,
+              "specular": 0.2,
+              "board_specular": 0.0,
+              "shininess": 32.0,
+              "rim": 0.14,
+              "board_rim": 0.0,
+              "rim_power": 2.4
+            }
+          },
           "piece_move_animation": {
             "enabled": true,
             "duration_ms": 160
