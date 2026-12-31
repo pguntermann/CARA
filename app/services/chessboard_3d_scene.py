@@ -71,6 +71,33 @@ class ShadowSettings:
 
 
 @dataclass(frozen=True)
+class ArrowSettings:
+    """Flat move-arrow geometry for the 3D board."""
+
+    shaft_width: float
+    head_length: float
+    head_width: float
+    lift: float
+    opacity: float
+
+
+@dataclass(frozen=True)
+class TrajectorySettings:
+    """3D scale for positional-plan paths and markers."""
+
+    lift: float
+    marker_lift: float
+    line_width_scale: float
+    marker_radius_scale: float
+    curve_samples: int
+    disk_segments: int
+
+
+# Same fade span the 2D board uses for trajectory color and width.
+TRAJECTORY_FADE_DEPTH = 4
+
+
+@dataclass(frozen=True)
 class BoardSquare:
     file_index: int
     rank_index: int
@@ -115,6 +142,48 @@ def shadows_from_config(cfg: Dict[str, Any]) -> ShadowSettings:
         color=rgb_from_config(shadows["color"], shadows["color"]),
         opacity=max(0.0, min(1.0, float(shadows["opacity"]))),
         lift=float(shadows["lift"]),
+    )
+
+
+def trajectories_from_config(cfg: Dict[str, Any]) -> TrajectorySettings:
+    trajectories = cfg.get("trajectories", {}) if isinstance(cfg.get("trajectories"), dict) else {}
+    return TrajectorySettings(
+        lift=float(trajectories["lift"]),
+        marker_lift=float(trajectories["marker_lift"]),
+        line_width_scale=float(trajectories["line_width_scale"]),
+        marker_radius_scale=float(trajectories["marker_radius_scale"]),
+        curve_samples=max(2, int(trajectories["curve_samples"])),
+        disk_segments=max(8, int(trajectories["disk_segments"])),
+    )
+
+
+def trajectory_fade_factor(segment_index: int) -> float:
+    if segment_index <= 0:
+        return 0.0
+    return min(1.0, float(segment_index) / float(TRAJECTORY_FADE_DEPTH - 1))
+
+
+def interpolate_rgb(
+    color_full: Sequence[int],
+    color_faded: Sequence[int],
+    fade_factor: float,
+) -> Tuple[int, int, int]:
+    fade = max(0.0, min(1.0, float(fade_factor)))
+    channels = []
+    for full, faded in zip(color_full, color_faded):
+        value = int(full + (faded - full) * fade)
+        channels.append(max(0, min(255, value)))
+    return channels[0], channels[1], channels[2]
+
+
+def arrows_from_config(cfg: Dict[str, Any]) -> ArrowSettings:
+    arrows = cfg.get("arrows", {}) if isinstance(cfg.get("arrows"), dict) else {}
+    return ArrowSettings(
+        shaft_width=float(arrows["shaft_width"]),
+        head_length=float(arrows["head_length"]),
+        head_width=float(arrows["head_width"]),
+        lift=float(arrows["lift"]),
+        opacity=max(0.0, min(1.0, float(arrows["opacity"]))),
     )
 
 
@@ -176,6 +245,233 @@ def square_center_for_square(
         square_size,
         flipped,
     )
+
+
+def build_arrow_mesh(
+    start: Tuple[float, float, float],
+    end: Tuple[float, float, float],
+    shaft_width: float,
+    head_length: float,
+    head_width: float,
+    lift: float,
+) -> Optional[MeshBuffers]:
+    """Build a flat arrow from one square center to another."""
+    dx = float(end[0]) - float(start[0])
+    dz = float(end[2]) - float(start[2])
+    length = math.hypot(dx, dz)
+    if length <= 1e-6:
+        return None
+    ux, uz = dx / length, dz / length
+    px, pz = -uz, ux
+    head_len = min(max(float(head_length), 0.0), length * 0.45)
+    shaft_half = max(float(shaft_width), 0.0) * 0.5
+    head_half = max(float(head_width), 0.0) * 0.5
+    y = float(lift)
+    tip = (float(end[0]), y, float(end[2]))
+    base_x = float(end[0]) - ux * head_len
+    base_z = float(end[2]) - uz * head_len
+    shaft = (
+        (float(start[0]) - px * shaft_half, y, float(start[2]) - pz * shaft_half),
+        (float(start[0]) + px * shaft_half, y, float(start[2]) + pz * shaft_half),
+        (base_x + px * shaft_half, y, base_z + pz * shaft_half),
+        (base_x - px * shaft_half, y, base_z - pz * shaft_half),
+    )
+    head = (
+        tip,
+        (base_x - px * head_half, y, base_z - pz * head_half),
+        (base_x + px * head_half, y, base_z + pz * head_half),
+    )
+    positions: List[float] = []
+    normals: List[float] = []
+    for corner in shaft + head:
+        positions.extend(corner)
+        normals.extend((0.0, 1.0, 0.0))
+    # Shaft quad, then arrowhead triangle. Both face upward.
+    indices = (0, 1, 2, 0, 2, 3, 4, 5, 6)
+    return MeshBuffers(tuple(positions), tuple(normals), indices)
+
+
+def _append_vertex(
+    positions: List[float],
+    normals: List[float],
+    point: Tuple[float, float, float],
+) -> int:
+    index = len(positions) // 3
+    positions.extend(point)
+    normals.extend((0.0, 1.0, 0.0))
+    return index
+
+
+def build_disk_mesh(
+    center: Tuple[float, float, float],
+    radius: float,
+    lift: float,
+    segments: int,
+) -> Optional[MeshBuffers]:
+    """Flat disk used for trajectory markers and round line caps."""
+    radius = float(radius)
+    count = max(8, int(segments))
+    if radius <= 1e-6:
+        return None
+    y = float(lift)
+    positions: List[float] = []
+    normals: List[float] = []
+    indices: List[int] = []
+    hub = _append_vertex(positions, normals, (float(center[0]), y, float(center[2])))
+    ring: List[int] = []
+    for i in range(count):
+        angle = (2.0 * math.pi * i) / count
+        ring.append(
+            _append_vertex(
+                positions,
+                normals,
+                (
+                    float(center[0]) + math.cos(angle) * radius,
+                    y,
+                    float(center[2]) + math.sin(angle) * radius,
+                ),
+            )
+        )
+    for i in range(count):
+        indices.extend((hub, ring[i], ring[(i + 1) % count]))
+    return MeshBuffers(tuple(positions), tuple(normals), tuple(indices))
+
+
+def build_ribbon_mesh(
+    points: Sequence[Tuple[float, float, float]],
+    width: float,
+    lift: float,
+) -> Optional[MeshBuffers]:
+    """Flat ribbon following a path on the board plane."""
+    cleaned: List[Tuple[float, float, float]] = []
+    for point in points:
+        candidate = (float(point[0]), float(lift), float(point[2]))
+        if cleaned and math.hypot(candidate[0] - cleaned[-1][0], candidate[2] - cleaned[-1][2]) <= 1e-6:
+            continue
+        cleaned.append(candidate)
+    if len(cleaned) < 2 or float(width) <= 1e-6:
+        return None
+    half = float(width) * 0.5
+    positions: List[float] = []
+    normals: List[float] = []
+    indices: List[int] = []
+    left_ids: List[int] = []
+    right_ids: List[int] = []
+    for i, point in enumerate(cleaned):
+        if i == 0:
+            dx = cleaned[1][0] - point[0]
+            dz = cleaned[1][2] - point[2]
+        elif i == len(cleaned) - 1:
+            dx = point[0] - cleaned[i - 1][0]
+            dz = point[2] - cleaned[i - 1][2]
+        else:
+            dx = cleaned[i + 1][0] - cleaned[i - 1][0]
+            dz = cleaned[i + 1][2] - cleaned[i - 1][2]
+        length = math.hypot(dx, dz) or 1.0
+        px, pz = -dz / length, dx / length
+        left_ids.append(_append_vertex(positions, normals, (point[0] - px * half, point[1], point[2] - pz * half)))
+        right_ids.append(_append_vertex(positions, normals, (point[0] + px * half, point[1], point[2] + pz * half)))
+    for i in range(len(cleaned) - 1):
+        indices.extend(
+            (
+                left_ids[i],
+                right_ids[i],
+                right_ids[i + 1],
+                left_ids[i],
+                right_ids[i + 1],
+                left_ids[i + 1],
+            )
+        )
+    return MeshBuffers(tuple(positions), tuple(normals), tuple(indices))
+
+
+def _unit_xz(dx: float, dz: float) -> Tuple[float, float]:
+    length = math.hypot(dx, dz)
+    if length <= 1e-12:
+        return (1.0, 0.0)
+    return (dx / length, dz / length)
+
+
+def _trajectory_tangents(
+    points: Sequence[Tuple[float, float, float]],
+) -> List[Tuple[float, float]]:
+    tangents: List[Tuple[float, float]] = []
+    last = len(points) - 1
+    for i, point in enumerate(points):
+        if i == 0:
+            tangents.append(_unit_xz(points[1][0] - point[0], points[1][2] - point[2]))
+        elif i == last:
+            tangents.append(_unit_xz(point[0] - points[i - 1][0], point[2] - points[i - 1][2]))
+        else:
+            first = _unit_xz(point[0] - points[i - 1][0], point[2] - points[i - 1][2])
+            second = _unit_xz(points[i + 1][0] - point[0], points[i + 1][2] - point[2])
+            tangents.append(_unit_xz(first[0] + second[0], first[1] + second[1]))
+    return tangents
+
+
+def sample_trajectory_segment(
+    points: Sequence[Tuple[float, float, float]],
+    segment_index: int,
+    *,
+    use_straight: bool,
+    curve_factor: float,
+    square_size: float,
+    samples: int,
+) -> List[Tuple[float, float, float]]:
+    """Return the polyline for one trajectory segment, straight or bezier."""
+    if segment_index < 0 or segment_index >= len(points) - 1:
+        return []
+    start = points[segment_index]
+    end = points[segment_index + 1]
+    if use_straight:
+        return [start, end]
+    tangents = _trajectory_tangents(points)
+    t0 = tangents[segment_index]
+    t1 = tangents[segment_index + 1]
+    dx = end[0] - start[0]
+    dz = end[2] - start[2]
+    segment_length = math.hypot(dx, dz)
+    turn_angle = 0.0
+    if segment_index < len(points) - 2:
+        next_dx = points[segment_index + 2][0] - end[0]
+        next_dz = points[segment_index + 2][2] - end[2]
+        next_length = math.hypot(next_dx, next_dz)
+        if segment_length > 0.0 and next_length > 0.0:
+            dot = (dx * next_dx + dz * next_dz) / (segment_length * next_length)
+            turn_angle = abs(1.0 - max(-1.0, min(1.0, dot)))
+    length_factor = min(1.0, segment_length / max(1e-9, square_size * 2.0))
+    adaptive_curve = float(curve_factor) * (0.5 + 0.5 * length_factor) * (1.0 + turn_angle * 0.5)
+    control_distance = segment_length * 0.33 * (0.5 + adaptive_curve * 0.5)
+    perp_x = -dz / segment_length if segment_length > 0.0 else 0.0
+    perp_z = dx / segment_length if segment_length > 0.0 else 0.0
+    perp_offset = float(square_size) * adaptive_curve * 0.4
+    c1 = (
+        start[0] + t0[0] * control_distance + perp_x * perp_offset,
+        start[2] + t0[1] * control_distance + perp_z * perp_offset,
+    )
+    c2 = (
+        end[0] - t1[0] * control_distance + perp_x * perp_offset,
+        end[2] - t1[1] * control_distance + perp_z * perp_offset,
+    )
+    return sample_cubic_bezier((start[0], start[2]), c1, c2, (end[0], end[2]), samples)
+
+
+def sample_cubic_bezier(
+    p0: Tuple[float, float],
+    p1: Tuple[float, float],
+    p2: Tuple[float, float],
+    p3: Tuple[float, float],
+    samples: int,
+) -> List[Tuple[float, float, float]]:
+    count = max(2, int(samples))
+    points: List[Tuple[float, float, float]] = []
+    for i in range(count):
+        t = i / float(count - 1)
+        u = 1.0 - t
+        x = u * u * u * p0[0] + 3.0 * u * u * t * p1[0] + 3.0 * u * t * t * p2[0] + t * t * t * p3[0]
+        z = u * u * u * p0[1] + 3.0 * u * u * t * p1[1] + 3.0 * u * t * t * p2[1] + t * t * t * p3[1]
+        points.append((x, 0.0, z))
+    return points
 
 
 def interpolate_point(

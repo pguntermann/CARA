@@ -381,6 +381,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
         # Markers for trajectory 3
         numbered_markers_3_config = positional_plans_config.get('numbered_markers_3', {})
         self.marker_3_background_color = numbered_markers_3_config.get('background_color', [255, 150, 0])
+        self._sync_3d_trajectories()
 
     def _variation_style_active(self) -> bool:
         return bool(
@@ -427,6 +428,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             return
         self._viewing_variation = viewing
         self._cached_dimensions = None
+        self._sync_3d_arrows()
         self.update()
 
     def _on_active_path_for_variation_appearance(self, path: object) -> None:
@@ -3386,6 +3388,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             visible: True if played move arrow should be visible, False otherwise.
         """
         self.show_playedmove_arrow = visible
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_last_move_changed(self, move: Optional[chess.Move]) -> None:
@@ -3403,6 +3406,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             move: The last Move object, or None if no move.
         """
         self._last_move = move
+        self._sync_3d_arrows()
         # Avoid an extra full repaint while a slide is already driving frames.
         if self._animating_pieces:
             return
@@ -3424,6 +3428,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             visible: True if best next move arrow should be visible, False otherwise.
         """
         self.show_bestnextmove_arrow = visible
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_best_next_move_changed(self, move: Optional[chess.Move]) -> None:
@@ -3442,6 +3447,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             move: The best next move, or None if no move.
         """
         self._best_next_move = move
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_pv2_arrow_visibility_changed(self, visible: bool) -> None:
@@ -3460,6 +3466,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             visible: True if PV2 arrow should be visible, False otherwise.
         """
         self.show_pv2_arrow = visible
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_pv3_arrow_visibility_changed(self, visible: bool) -> None:
@@ -3478,6 +3485,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             visible: True if PV3 arrow should be visible, False otherwise.
         """
         self.show_pv3_arrow = visible
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_pv2_move_changed(self, move: Optional[chess.Move]) -> None:
@@ -3496,6 +3504,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             move: The PV2 move, or None if no move.
         """
         self._pv2_move = move
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_pv3_move_changed(self, move: Optional[chess.Move]) -> None:
@@ -3514,6 +3523,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             move: The PV3 move, or None if no move.
         """
         self._pv3_move = move
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_bestalternativemove_arrow_visibility_changed(self, visible: bool) -> None:
@@ -3532,6 +3542,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             visible: True if best alternative move arrow should be visible, False otherwise.
         """
         self.show_bestalternativemove_arrow = visible
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
 
     def _on_move_classification_icons_visibility_changed(self, visible: bool) -> None:
@@ -3559,6 +3570,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             move: The best alternative move, or None if no move.
         """
         self._best_alternative_move = move
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_positional_plan_changed(self, plan) -> None:
@@ -3567,7 +3579,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
         Args:
             plan: PieceTrajectory object, or None if no plan.
         """
-        # Plan is stored in model, we just need to repaint
+        self._sync_3d_trajectories()
         self.update()  # Trigger repaint
     
     def _on_active_pv_plan_changed(self, pv_number: int) -> None:
@@ -3577,6 +3589,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             pv_number: 0 if no plan active, 1-3 for PV1-PV3.
         """
         # Active PV plan is stored in model, we just need to repaint
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_hide_other_arrows_during_plan_exploration_changed(self, hide: bool) -> None:
@@ -3585,6 +3598,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
         Args:
             hide: True if other arrows should be hidden, False otherwise.
         """
+        self._sync_3d_arrows()
         self.update()
     
     def _on_turn_changed(self, is_white_turn: bool) -> None:

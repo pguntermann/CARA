@@ -35,10 +35,14 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from app.services.chessboard_3d_scene import (
     MeshBuffers,
     OrbitCamera,
+    arrows_from_config,
     board_3d_config,
+    build_arrow_mesh,
     build_board_top_mesh,
     build_coordinate_mesh,
+    build_disk_mesh,
     build_frame_mesh,
+    build_ribbon_mesh,
     build_square_mesh,
     camera_from_config,
     coordinate_labels,
@@ -50,9 +54,14 @@ from app.services.chessboard_3d_scene import (
     piece_model_matrix,
     piece_yaw_degrees,
     planar_shadow_matrix,
+    interpolate_rgb,
     rgb_from_config,
+    sample_trajectory_segment,
     shadows_from_config,
     square_center,
+    square_center_for_square,
+    trajectories_from_config,
+    trajectory_fade_factor,
     translation_matrix,
 )
 from app.services.glb_mesh_loader import GlbMesh, load_glb_mesh
@@ -213,6 +222,12 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._fallback_normal_texture: Optional[QOpenGLTexture] = None
         self._shadow_fbo: Optional[QOpenGLFramebufferObject] = None
         self._shadow_receiver: Optional[_GpuMesh] = None
+        self._arrow_meshes: List[Tuple[_GpuMesh, Tuple[float, float, float]]] = []
+        self._arrows: List[Tuple[int, int, Tuple[int, int, int]]] = []
+        self._arrows_dirty = True
+        self._trajectory_meshes: List[Tuple[_GpuMesh, Tuple[float, float, float]]] = []
+        self._trajectories: List[Dict[str, Any]] = []
+        self._trajectories_dirty = True
         self._show_coordinates = True
         self._piece_meshes: Dict[str, _GpuMesh] = {}
         self._animating_pieces: List[Tuple[chess.Piece, int, int]] = []
@@ -242,6 +257,10 @@ class ChessBoard3DWidget(QOpenGLWidget):
             self.setFormat(fmt)
         self._camera = camera_from_config(self._cfg)
         self._shadows = shadows_from_config(self._cfg)
+        self._arrow_settings = arrows_from_config(self._cfg)
+        self._trajectory_settings = trajectories_from_config(self._cfg)
+        self._arrows_dirty = True
+        self._trajectories_dirty = True
         if self._ready:
             self.makeCurrent()
             self._rebuild_static_meshes()
@@ -275,10 +294,51 @@ class ChessBoard3DWidget(QOpenGLWidget):
         if flipped == self._flipped:
             return
         self._flipped = flipped
+        self._arrows_dirty = True
+        self._trajectories_dirty = True
         if self._ready:
             self.makeCurrent()
             self._rebuild_coordinate_mesh()
             self.doneCurrent()
+        self.update()
+
+    def set_arrows(self, arrows: List[Tuple[int, int, Tuple[int, int, int]]]) -> None:
+        """Show move arrows. Each item is (from_square, to_square, rgb)."""
+        cleaned = [
+            (int(from_square), int(to_square), (int(color[0]), int(color[1]), int(color[2])))
+            for from_square, to_square, color in arrows
+        ]
+        if cleaned == self._arrows:
+            return
+        self._arrows = cleaned
+        self._arrows_dirty = True
+        self.update()
+
+    def set_trajectories(self, trajectories: List[Dict[str, Any]]) -> None:
+        """Show positional-plan paths. Each item describes one 2D trajectory overlay."""
+        cleaned: List[Dict[str, Any]] = []
+        for item in trajectories:
+            squares = [int(square) for square in item.get("squares", [])]
+            if len(squares) < 2:
+                continue
+            cleaned.append(
+                {
+                    "squares": squares,
+                    "use_straight": bool(item.get("use_straight", True)),
+                    "curve_factor": float(item.get("curve_factor", 0.3)),
+                    "color_full": tuple(int(v) for v in item.get("color_full", (0, 100, 255))),
+                    "color_faded": tuple(int(v) for v in item.get("color_faded", (100, 150, 255))),
+                    "width_start": float(item.get("width_start", 2.0)),
+                    "width_end": float(item.get("width_end", 6.0)),
+                    "markers_enabled": bool(item.get("markers_enabled", True)),
+                    "marker_size": float(item.get("marker_size", 24.0)),
+                    "has_start": bool(item.get("has_start", True)),
+                }
+            )
+        if cleaned == self._trajectories:
+            return
+        self._trajectories = cleaned
+        self._trajectories_dirty = True
         self.update()
 
     def set_show_coordinates(self, show: bool) -> None:
@@ -443,6 +503,8 @@ class ChessBoard3DWidget(QOpenGLWidget):
                 self._piece_specular,
                 self._piece_rim,
             )
+        self._draw_move_arrows(view_proj)
+        self._draw_trajectories(view_proj)
         if (
             self._show_coordinates
             and self._coordinate_mesh is not None
@@ -530,12 +592,22 @@ class ChessBoard3DWidget(QOpenGLWidget):
             )
             if obj is not None
         )
+        for mesh, _color in list(self._arrow_meshes) + list(self._trajectory_meshes):
+            held.extend(
+                obj
+                for obj in (mesh.vbo, mesh.ibo, mesh.texture, mesh.normal_texture)
+                if obj is not None
+            )
         _ORPHANED_GL_OBJECTS.extend(held)
         self._piece_meshes = {}
         self._square_mesh = None
         self._frame_mesh = None
         self._coordinate_mesh = None
         self._shadow_receiver = None
+        self._arrow_meshes = []
+        self._arrows_dirty = True
+        self._trajectory_meshes = []
+        self._trajectories_dirty = True
         self._coordinate_texture = None
         self._fallback_color_texture = None
         self._fallback_normal_texture = None
@@ -585,6 +657,8 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._destroy_mesh(self._frame_mesh)
         self._destroy_mesh(self._coordinate_mesh)
         self._destroy_mesh(self._shadow_receiver)
+        self._clear_arrow_meshes()
+        self._clear_trajectory_meshes()
         self._square_mesh = None
         self._frame_mesh = None
         self._coordinate_mesh = None
@@ -628,6 +702,184 @@ class ChessBoard3DWidget(QOpenGLWidget):
             float(pieces_cfg["knight_straight_yaw_black_degrees"]),
         )
         return piece_model_matrix(cx, cy, cz, yaw, scale)
+
+    def _clear_arrow_meshes(self) -> None:
+        for mesh, _color in self._arrow_meshes:
+            self._destroy_mesh(mesh)
+        self._arrow_meshes = []
+        self._arrows_dirty = True
+
+    def _rebuild_arrow_meshes(self) -> None:
+        self._clear_arrow_meshes()
+        settings = self._arrow_settings
+        square_size = float(self._cfg["geometry"]["square_size"])
+        for from_square, to_square, color in self._arrows:
+            start = square_center_for_square(from_square, square_size, self._flipped)
+            end = square_center_for_square(to_square, square_size, self._flipped)
+            buffers = build_arrow_mesh(
+                start,
+                end,
+                settings.shaft_width,
+                settings.head_length,
+                settings.head_width,
+                settings.lift,
+            )
+            if buffers is None:
+                continue
+            mesh = self._upload_mesh(buffers)
+            if mesh is None:
+                continue
+            self._arrow_meshes.append(
+                (mesh, (color[0] / 255.0, color[1] / 255.0, color[2] / 255.0))
+            )
+        self._arrows_dirty = False
+
+    def _draw_move_arrows(self, view_proj: List[float]) -> None:
+        if self._gl is None:
+            return
+        if self._arrows_dirty:
+            self._rebuild_arrow_meshes()
+        if not self._arrow_meshes:
+            return
+        opacity = float(self._arrow_settings.opacity)
+        self._gl.glDisable(_GL_DEPTH_TEST)
+        self._gl.glDepthMask(False)
+        self._gl.glEnable(_GL_BLEND)
+        self._gl.glBlendFunc(_GL_SRC_ALPHA, _GL_ONE_MINUS_SRC_ALPHA)
+        for mesh, color in self._arrow_meshes:
+            self._draw_mesh(
+                mesh,
+                view_proj,
+                _identity(),
+                color,
+                None,
+                None,
+                0.0,
+                0.0,
+                unlit=True,
+                opacity=opacity,
+            )
+        self._gl.glDisable(_GL_BLEND)
+        self._gl.glDepthMask(True)
+        self._gl.glEnable(_GL_DEPTH_TEST)
+
+    def _clear_trajectory_meshes(self) -> None:
+        for mesh, _color in self._trajectory_meshes:
+            self._destroy_mesh(mesh)
+        self._trajectory_meshes = []
+        self._trajectories_dirty = True
+
+    def _append_trajectory_mesh(
+        self,
+        buffers: Optional[MeshBuffers],
+        color: Tuple[int, int, int],
+    ) -> None:
+        if buffers is None:
+            return
+        mesh = self._upload_mesh(buffers)
+        if mesh is None:
+            return
+        self._trajectory_meshes.append(
+            (mesh, (color[0] / 255.0, color[1] / 255.0, color[2] / 255.0))
+        )
+
+    def _rebuild_trajectory_meshes(self) -> None:
+        self._clear_trajectory_meshes()
+        settings = self._trajectory_settings
+        square_size = float(self._cfg["geometry"]["square_size"])
+        for overlay in self._trajectories:
+            centers = [
+                square_center_for_square(square, square_size, self._flipped)
+                for square in overlay["squares"]
+            ]
+            segment_count = len(centers) - 1
+            for index in range(segment_count):
+                fade = trajectory_fade_factor(index)
+                color = interpolate_rgb(overlay["color_full"], overlay["color_faded"], fade)
+                width_px = overlay["width_end"] + (overlay["width_start"] - overlay["width_end"]) * fade
+                width = max(0.0, width_px * settings.line_width_scale)
+                polyline = sample_trajectory_segment(
+                    centers,
+                    index,
+                    use_straight=bool(overlay["use_straight"]),
+                    curve_factor=float(overlay["curve_factor"]),
+                    square_size=square_size,
+                    samples=settings.curve_samples,
+                )
+                self._append_trajectory_mesh(
+                    build_ribbon_mesh(polyline, width, settings.lift),
+                    color,
+                )
+                radius = width * 0.5
+                self._append_trajectory_mesh(
+                    build_disk_mesh(polyline[0], radius, settings.lift, settings.disk_segments)
+                    if polyline
+                    else None,
+                    color,
+                )
+                self._append_trajectory_mesh(
+                    build_disk_mesh(polyline[-1], radius, settings.lift, settings.disk_segments)
+                    if polyline
+                    else None,
+                    color,
+                )
+            if overlay["markers_enabled"]:
+                marker_radius = overlay["marker_size"] * 0.5 * settings.marker_radius_scale
+                if overlay["has_start"]:
+                    self._append_trajectory_mesh(
+                        build_disk_mesh(
+                            centers[0],
+                            marker_radius,
+                            settings.marker_lift,
+                            settings.disk_segments,
+                        ),
+                        overlay["color_full"],
+                    )
+                numbered_centers = centers[1:] if overlay["has_start"] else centers
+                count = len(numbered_centers)
+                for index, center in enumerate(numbered_centers):
+                    progress = 0.5 if count == 1 else index / float(count - 1)
+                    scale = 0.85 * (1.0 - progress) + 0.50 * progress
+                    fade = trajectory_fade_factor(index)
+                    color = interpolate_rgb(overlay["color_full"], overlay["color_faded"], fade)
+                    self._append_trajectory_mesh(
+                        build_disk_mesh(
+                            center,
+                            marker_radius * scale,
+                            settings.marker_lift,
+                            settings.disk_segments,
+                        ),
+                        color,
+                    )
+        self._trajectories_dirty = False
+
+    def _draw_trajectories(self, view_proj: List[float]) -> None:
+        if self._gl is None:
+            return
+        if self._trajectories_dirty:
+            self._rebuild_trajectory_meshes()
+        if not self._trajectory_meshes:
+            return
+        self._gl.glDisable(_GL_DEPTH_TEST)
+        self._gl.glDepthMask(False)
+        self._gl.glEnable(_GL_BLEND)
+        self._gl.glBlendFunc(_GL_SRC_ALPHA, _GL_ONE_MINUS_SRC_ALPHA)
+        for mesh, color in self._trajectory_meshes:
+            self._draw_mesh(
+                mesh,
+                view_proj,
+                _identity(),
+                color,
+                None,
+                None,
+                0.0,
+                0.0,
+                unlit=True,
+                opacity=1.0,
+            )
+        self._gl.glDisable(_GL_BLEND)
+        self._gl.glDepthMask(True)
+        self._gl.glEnable(_GL_DEPTH_TEST)
 
     def _draw_piece_shadows(
         self,
@@ -823,6 +1075,8 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._destroy_mesh(self._frame_mesh)
         self._destroy_mesh(self._coordinate_mesh)
         self._destroy_mesh(self._shadow_receiver)
+        self._clear_arrow_meshes()
+        self._clear_trajectory_meshes()
         self._square_mesh = None
         self._frame_mesh = None
         self._coordinate_mesh = None

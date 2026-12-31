@@ -8,11 +8,17 @@ import chess
 
 from app.config.config_loader import ConfigLoader
 from app.services.chessboard_3d_scene import (
+    arrows_from_config,
     board_3d_config,
+    build_arrow_mesh,
     build_board_top_mesh,
+    build_disk_mesh,
+    build_ribbon_mesh,
     camera_from_config,
     coordinate_labels,
     interpolate_point,
+    interpolate_rgb,
+    sample_trajectory_segment,
     iter_drawn_pieces,
     piece_model_filename,
     piece_model_matrix,
@@ -20,6 +26,8 @@ from app.services.chessboard_3d_scene import (
     planar_shadow_matrix,
     shadows_from_config,
     square_center,
+    trajectories_from_config,
+    trajectory_fade_factor,
     square_center_for_square,
     square_centers,
     transform_point,
@@ -186,6 +194,71 @@ class TestChessBoard3DScene(unittest.TestCase):
         mid = interpolate_point(start, end, 0.5)
         self.assertAlmostEqual(e_pawns[0][2][0], mid[0])
         self.assertAlmostEqual(e_pawns[0][2][2], mid[2])
+
+    def test_arrow_mesh_runs_from_start_square_to_end_square(self) -> None:
+        start = square_center_for_square(chess.E2, 1.0, flipped=False)
+        end = square_center_for_square(chess.E4, 1.0, flipped=False)
+        mesh = build_arrow_mesh(start, end, 0.10, 0.22, 0.26, 0.014)
+        self.assertIsNotNone(mesh)
+        assert mesh is not None
+        ys = mesh.positions[1::3]
+        self.assertTrue(all(abs(y - 0.014) < 1e-9 for y in ys))
+        tip = mesh.positions[12:15]
+        self.assertAlmostEqual(tip[0], end[0])
+        self.assertAlmostEqual(tip[2], end[2])
+        shaft_z = mesh.positions[2]
+        self.assertAlmostEqual(shaft_z, start[2], places=5)
+
+    def test_arrow_settings_load_from_theme(self) -> None:
+        settings = arrows_from_config(board_3d_config(ConfigLoader().load()))
+        self.assertGreater(settings.shaft_width, 0.0)
+        self.assertGreater(settings.head_length, 0.0)
+        self.assertGreater(settings.lift, 0.0)
+
+    def test_trajectory_ribbon_and_disk_lie_on_the_board_plane(self) -> None:
+        start = square_center_for_square(chess.G1, 1.0, flipped=False)
+        end = square_center_for_square(chess.F3, 1.0, flipped=False)
+        ribbon = build_ribbon_mesh([start, end], 0.08, 0.016)
+        disk = build_disk_mesh(start, 0.12, 0.018, 12)
+        self.assertIsNotNone(ribbon)
+        self.assertIsNotNone(disk)
+        assert ribbon is not None
+        assert disk is not None
+        self.assertTrue(all(abs(y - 0.016) < 1e-9 for y in ribbon.positions[1::3]))
+        self.assertTrue(all(abs(y - 0.018) < 1e-9 for y in disk.positions[1::3]))
+
+    def test_bezier_trajectory_segment_leaves_the_straight_line(self) -> None:
+        points = [
+            square_center_for_square(chess.G1, 1.0, flipped=False),
+            square_center_for_square(chess.F3, 1.0, flipped=False),
+            square_center_for_square(chess.G5, 1.0, flipped=False),
+        ]
+        straight = sample_trajectory_segment(
+            points, 0, use_straight=True, curve_factor=0.3, square_size=1.0, samples=8
+        )
+        curved = sample_trajectory_segment(
+            points, 0, use_straight=False, curve_factor=0.3, square_size=1.0, samples=8
+        )
+        self.assertEqual(len(straight), 2)
+        self.assertEqual(len(curved), 8)
+        mid = curved[len(curved) // 2]
+        start, end = points[0], points[1]
+        line_dx = end[0] - start[0]
+        line_dz = end[2] - start[2]
+        length = (line_dx ** 2 + line_dz ** 2) ** 0.5
+        offset = abs((mid[0] - start[0]) * line_dz - (mid[2] - start[2]) * line_dx) / length
+        self.assertGreater(offset, 0.01)
+
+    def test_trajectory_fade_and_theme_scales(self) -> None:
+        self.assertEqual(trajectory_fade_factor(0), 0.0)
+        self.assertAlmostEqual(trajectory_fade_factor(1), 1.0 / 3.0)
+        self.assertEqual(trajectory_fade_factor(3), 1.0)
+        self.assertEqual(interpolate_rgb((0, 100, 255), (100, 150, 255), 0.0), (0, 100, 255))
+        settings = trajectories_from_config(board_3d_config(ConfigLoader().load()))
+        self.assertGreater(settings.lift, 0.0)
+        self.assertGreater(settings.line_width_scale, 0.0)
+        self.assertGreater(settings.marker_radius_scale, 0.0)
+        self.assertGreaterEqual(settings.curve_samples, 2)
 
     def test_piece_model_matrix_places_and_scales_a_piece(self) -> None:
         matrix = piece_model_matrix(1.5, 0.0, -2.0, 0.0, 2.0)

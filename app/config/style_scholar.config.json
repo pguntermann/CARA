@@ -1126,6 +1126,21 @@
               ],
               "opacity": 0.28,
               "lift": 0.003
+            },
+            "arrows": {
+              "shaft_width": 0.10,
+              "head_length": 0.22,
+              "head_width": 0.26,
+              "lift": 0.014,
+              "opacity": 0.90
+            },
+            "trajectories": {
+              "lift": 0.016,
+              "marker_lift": 0.018,
+              "line_width_scale": 0.016,
+              "marker_radius_scale": 0.012,
+              "curve_samples": 16,
+              "disk_segments": 20
             }
           },
           "piece_move_animation": {
