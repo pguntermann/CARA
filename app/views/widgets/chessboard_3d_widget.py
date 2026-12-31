@@ -186,6 +186,8 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._frame_mesh: Optional[_GpuMesh] = None
         self._coordinate_mesh: Optional[_GpuMesh] = None
         self._coordinate_texture: Optional[QOpenGLTexture] = None
+        self._fallback_color_texture: Optional[QOpenGLTexture] = None
+        self._fallback_normal_texture: Optional[QOpenGLTexture] = None
         self._show_coordinates = True
         self._piece_meshes: Dict[str, _GpuMesh] = {}
         self._animating_pieces: List[Tuple[chess.Piece, int, int]] = []
@@ -290,6 +292,7 @@ class ChessBoard3DWidget(QOpenGLWidget):
             self._log(f"3D board shader link: {program.log()}")
             return
         self._program = program
+        self._create_fallback_textures()
         self._rebuild_static_meshes()
         self._load_piece_meshes()
         self._ready = True
@@ -584,6 +587,8 @@ class ChessBoard3DWidget(QOpenGLWidget):
         gpu = self._upload_mesh(buffers, mesh.uvs, mesh.tangents)
         if gpu is None:
             return None
+        if mesh.albedo_png:
+            gpu.texture = self._texture_from_png(mesh.albedo_png)
         if mesh.normal_png:
             gpu.normal_texture = self._texture_from_png(mesh.normal_png)
         return gpu
@@ -632,6 +637,25 @@ class ChessBoard3DWidget(QOpenGLWidget):
         texture.setWrapMode(QOpenGLTexture.WrapMode.ClampToEdge)
         return texture
 
+    def _solid_texture(self, color: QColor) -> QOpenGLTexture:
+        image = QImage(1, 1, QImage.Format.Format_RGBA8888)
+        image.fill(color)
+        texture = QOpenGLTexture(image, QOpenGLTexture.MipMapGeneration.DontGenerateMipMaps)
+        texture.setMinificationFilter(QOpenGLTexture.Filter.Linear)
+        texture.setMagnificationFilter(QOpenGLTexture.Filter.Linear)
+        texture.setWrapMode(QOpenGLTexture.WrapMode.ClampToEdge)
+        return texture
+
+    def _create_fallback_textures(self) -> None:
+        """Keep both shader samplers complete even when a mesh has no texture."""
+        if self._fallback_color_texture is not None:
+            self._fallback_color_texture.destroy()
+        if self._fallback_normal_texture is not None:
+            self._fallback_normal_texture.destroy()
+        self._fallback_color_texture = self._solid_texture(QColor(255, 255, 255, 255))
+        # Flat tangent-space normal: +Z, encoded as RGB.
+        self._fallback_normal_texture = self._solid_texture(QColor(128, 128, 255, 255))
+
     def _draw_mesh(
         self,
         mesh: _GpuMesh,
@@ -661,13 +685,16 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._program.setUniformValue("u_use_alpha", 1 if use_alpha else 0)
         self._program.setUniformValue("u_unlit", 1 if unlit else 0)
         self._program.setUniformValue("u_alpha_cutoff", float(alpha_cutoff))
-        if texture is not None:
+        # Apple's GL driver validates every sampler, even unused ones.
+        color_texture = texture if texture is not None else self._fallback_color_texture
+        normal_map = normal_texture if normal_texture is not None else self._fallback_normal_texture
+        if color_texture is not None:
             self._gl.glActiveTexture(_GL_TEXTURE0)
-            texture.bind()
+            color_texture.bind()
             self._program.setUniformValue("u_tex", 0)
-        if normal_texture is not None:
+        if normal_map is not None:
             self._gl.glActiveTexture(_GL_TEXTURE1)
-            normal_texture.bind()
+            normal_map.bind()
             self._program.setUniformValue("u_norm", 1)
         stride = _VERTEX_STRIDE_FLOATS * 4
         mesh.vbo.bind()
@@ -687,13 +714,11 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._program.disableAttributeArray(3)
         mesh.ibo.release()
         mesh.vbo.release()
-        if normal_texture is not None:
-            normal_texture.release()
-        if texture is not None:
+        if normal_map is not None:
+            normal_map.release()
+        if color_texture is not None:
             self._gl.glActiveTexture(_GL_TEXTURE0)
-            texture.release()
-        elif normal_texture is not None:
-            self._gl.glActiveTexture(_GL_TEXTURE0)
+            color_texture.release()
 
     def _log(self, message: str) -> None:
         try:
