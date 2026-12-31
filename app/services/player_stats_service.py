@@ -60,10 +60,16 @@ def _process_game_for_stats(game_pgn: str, game_result: str, game_white: str, ga
             file_position=0
         )
         
+        # Parse the PGN once: analysis tags come from the headers, clock tags from the movetext.
+        parsed_game = chess.pgn.read_game(io.StringIO(game_pgn)) if (game_pgn or "").strip() else None
+
         # Try to load analysis data from PGN tag
         moves = None
         try:
-            stored_moves = AnalysisDataStorageService.load_analysis_data(game_data)
+            headers = parsed_game.headers if parsed_game is not None else None
+            stored_moves = AnalysisDataStorageService.load_analysis_data_from_headers(
+                headers, game_data
+            )
             if stored_moves:
                 moves = stored_moves
         except (ValueError, Exception):
@@ -164,6 +170,7 @@ def _process_game_for_stats(game_pgn: str, game_result: str, game_white: str, ga
             config=config,
             summary_service=summary_service,
             game_index=game_index,
+            parsed_game=parsed_game,
         )
 
         accuracy_by_progress: List[Tuple[float, Optional[float]]] = []
@@ -1175,7 +1182,7 @@ class PlayerStatsService:
         cancellation_check: Optional[Callable[[], bool]] = None,
         time_series_user_settings: Optional[Dict[str, Any]] = None,
         name_is_regex: bool = False,
-    ) -> Tuple[Optional[AggregatedPlayerStats], List[GameSummary]]:
+    ) -> Tuple[Optional[AggregatedPlayerStats], List[GameSummary], List[Optional[List[MoveData]]]]:
         """Aggregate statistics for a player across multiple games.
         
         Args:
@@ -1187,17 +1194,19 @@ class PlayerStatsService:
             time_series_user_settings: Optional user overrides for time-series binning (main-thread snapshot).
 
         Returns:
-            Tuple of (AggregatedPlayerStats instance, List[GameSummary]) or (None, []) if no analyzed games found.
+            Tuple of (AggregatedPlayerStats, List[GameSummary], per-game move lists) or
+            (None, [], []) if no analyzed games found. Move lists are aligned with the
+            analyzed games passed in and reuse the analysis data loaded by the workers.
         """
         logging_service = LoggingService.get_instance()
         
         if not games:
-            return (None, [])
+            return (None, [], [])
         
         # Separate analyzed and unanalyzed games
         analyzed_games = [g for g in games if g.analyzed]
         if not analyzed_games:
-            return (None, [])
+            return (None, [], [])
         
         total_games = len(analyzed_games)
         logging_service.debug(f"Starting player stats aggregation: player={player_name}, games={total_games}")
@@ -1273,10 +1282,17 @@ class PlayerStatsService:
         
         if not game_results:
             logging_service.debug(f"Player stats aggregation completed: player={player_name}, games_processed=0, no_results")
-            return (None, [])
+            return (None, [], [])
         
         # Restore input order (as_completed returns in completion order)
         game_results.sort(key=lambda r: r.get('index', 0))
+
+        moves_by_analyzed_index: List[Optional[List[MoveData]]] = [None] * len(analyzed_games)
+        for result in game_results:
+            idx = int(result.get("index", -1))
+            loaded = result.get("moves")
+            if 0 <= idx < len(moves_by_analyzed_index) and loaded:
+                moves_by_analyzed_index[idx] = loaded
         
         # Extract game summaries for return
         game_summaries: List[GameSummary] = []
@@ -1504,7 +1520,7 @@ class PlayerStatsService:
         player_moves_black = self.summary_service._extract_player_moves(all_moves_black, is_white=False)
         all_player_moves = player_moves_white + player_moves_black
         if not all_player_moves:
-            return (None, [])
+            return (None, [], [])
 
         aggregated_stats = self.summary_service._calculate_player_statistics(
             all_player_moves,
@@ -1855,5 +1871,5 @@ class PlayerStatsService:
 
         logging_service.debug(f"Completed player stats aggregation: player={player_name}, games={total_games}, wins={wins}, draws={draws}, losses={losses}, win_rate={win_rate:.1f}%")
 
-        return (aggregated_stats, game_summaries)
+        return (aggregated_stats, game_summaries, moves_by_analyzed_index)
 

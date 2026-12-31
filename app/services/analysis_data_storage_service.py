@@ -96,15 +96,10 @@ class AnalysisDataStorageService:
             return False
         
         try:
-            # Parse PGN to check for tag
-            pgn_io = StringIO(game.pgn)
-            chess_game = chess.pgn.read_game(pgn_io)
-            
-            if not chess_game:
+            headers = AnalysisDataStorageService._read_headers(game.pgn)
+            if headers is None:
                 return False
-            
-            # Check if tag exists
-            return AnalysisDataStorageService.TAG_NAME in chess_game.headers
+            return AnalysisDataStorageService.TAG_NAME in headers
         except Exception:
             # On any error, return False
             return False
@@ -124,18 +119,10 @@ class AnalysisDataStorageService:
             return None
         
         try:
-            # Parse PGN to read tag
-            pgn_io = StringIO(game.pgn)
-            chess_game = chess.pgn.read_game(pgn_io)
-            
-            if not chess_game:
+            headers = AnalysisDataStorageService._read_headers(game.pgn)
+            if headers is None or AnalysisDataStorageService.TAG_NAME not in headers:
                 return None
-            
-            # Check if tag exists
-            if AnalysisDataStorageService.TAG_NAME not in chess_game.headers:
-                return None
-            
-            encoded = chess_game.headers[AnalysisDataStorageService.TAG_NAME]
+            encoded = headers[AnalysisDataStorageService.TAG_NAME]
             json_str = decode_and_decompress_to_str(encoded)
             return json_str
         except Exception:
@@ -275,40 +262,56 @@ class AnalysisDataStorageService:
             return None
         
         try:
-            # Parse PGN to read tag
-            pgn_io = StringIO(game.pgn)
-            chess_game = chess.pgn.read_game(pgn_io)
-            
-            if not chess_game:
-                return None
-            
-            # Check if tag exists
-            if AnalysisDataStorageService.TAG_NAME not in chess_game.headers:
-                return None
-            
-            encoded = chess_game.headers[AnalysisDataStorageService.TAG_NAME]
+            headers = AnalysisDataStorageService._read_headers(game.pgn)
+            return AnalysisDataStorageService.load_analysis_data_from_headers(headers, game)
+        except ValueError:
+            raise
+        except Exception as e:
+            logging_service = LoggingService.get_instance()
+            logging_service.error(f"Error loading analysis data: {e}", exc_info=e)
+            return None
+
+    @staticmethod
+    def _read_headers(pgn: Optional[str]) -> Optional["chess.pgn.Headers"]:
+        """Read PGN headers without parsing the movetext."""
+        if pgn is None:
+            return None
+        return chess.pgn.read_headers(StringIO(pgn))
+
+    @staticmethod
+    def load_analysis_data_from_headers(
+        headers: Optional["chess.pgn.Headers"],
+        game: Optional[GameData] = None,
+    ) -> Optional[List[MoveData]]:
+        """Load analysis moves from already-read PGN headers.
+
+        ``game`` is used only when corrupted tags must be removed from the source PGN.
+        """
+        if headers is None or AnalysisDataStorageService.TAG_NAME not in headers:
+            return None
+
+        try:
+            encoded = headers[AnalysisDataStorageService.TAG_NAME]
             try:
                 json_str = decode_and_decompress_to_str(encoded)
             except ValueError:
-                AnalysisDataStorageService._remove_corrupted_analysis_tags(game)
-                raise
-            
-            if AnalysisDataStorageService.TAG_CHECKSUM in chess_game.headers:
-                stored_checksum = chess_game.headers[AnalysisDataStorageService.TAG_CHECKSUM]
-                calculated_checksum = compute_checksum(json_str.encode("utf-8"))
-                
-                if stored_checksum != calculated_checksum:
-                    # Checksum mismatch - data may be corrupted
-                    # Remove corrupted tags from game
+                if game is not None:
                     AnalysisDataStorageService._remove_corrupted_analysis_tags(game)
+                raise
+
+            if AnalysisDataStorageService.TAG_CHECKSUM in headers:
+                stored_checksum = headers[AnalysisDataStorageService.TAG_CHECKSUM]
+                calculated_checksum = compute_checksum(json_str.encode("utf-8"))
+
+                if stored_checksum != calculated_checksum:
+                    if game is not None:
+                        AnalysisDataStorageService._remove_corrupted_analysis_tags(game)
                     logging_service = LoggingService.get_instance()
                     logging_service.warning(f"Analysis data checksum mismatch. Stored: {stored_checksum[:16]}..., Calculated: {calculated_checksum[:16]}...")
                     return None
-            
-            # Deserialize JSON
+
             moves_data = json.loads(json_str)
-            
-            # Convert to MoveData instances
+
             moves = []
             for move_dict in moves_data:
                 move = MoveData(

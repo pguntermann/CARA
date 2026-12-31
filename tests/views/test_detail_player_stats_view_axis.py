@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from app.views.detail_player_stats_view import (
+from app.views.widgets.player_stats_chart_helpers import (
     _build_gap_compressed_time_layout,
     _effective_progression_x_axis_mode,
     _plot_x_uniform_bin_index,

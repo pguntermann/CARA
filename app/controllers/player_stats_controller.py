@@ -269,7 +269,7 @@ class PlayerStatsCalculationWorker(QThread):
             def cancellation_check() -> bool:
                 return self._is_cancelled()
             
-            aggregated_stats, game_summaries = self.stats_controller.player_stats_service.aggregate_player_statistics(
+            aggregated_stats, game_summaries, loaded_moves = self.stats_controller.player_stats_service.aggregate_player_statistics(
                 self.player_name,
                 analyzed_games,
                 self.stats_controller._game_controller,
@@ -287,29 +287,31 @@ class PlayerStatsCalculationWorker(QThread):
                 result_emitted = True
                 return
             
-            # One move extraction per game — reused by all error-pattern detectors (avoids repeated PGN parse)
-            precomputed_moves: List[Optional[List[MoveData]]] = []
-            gc = self.stats_controller._game_controller
+            # Reuse the move lists already loaded by the aggregation workers.
             n_for_moves = len(analyzed_games)
-            if gc and n_for_moves > 0:
-                for idx, g in enumerate(analyzed_games):
+            if loaded_moves and len(loaded_moves) == n_for_moves:
+                precomputed_moves = list(loaded_moves)
+            else:
+                precomputed_moves = [None] * n_for_moves
+
+            missing_indexes = [idx for idx, moves in enumerate(precomputed_moves) if not moves]
+            gc = self.stats_controller._game_controller
+            if missing_indexes and gc:
+                missing_count = len(missing_indexes)
+                for done, idx in enumerate(missing_indexes, start=1):
                     if self._is_cancelled():
                         return
-                    # Map this sub-phase to 88–90% so the bar advances while loading each game
-                    pct = 88 + int((idx + 1) / max(n_for_moves, 1) * 2)
+                    pct = 88 + int(done / max(missing_count, 1) * 2)
                     if pct > 90:
                         pct = 90
                     self.progress_update.emit(
                         pct,
-                        f"Loading moves for pattern detection ({idx + 1}/{n_for_moves})...",
+                        f"Loading moves for pattern detection ({done}/{missing_count})...",
                     )
                     try:
-                        precomputed_moves.append(gc.extract_moves_from_game(g))
+                        precomputed_moves[idx] = gc.extract_moves_from_game(analyzed_games[idx])
                     except Exception:
-                        precomputed_moves.append(None)
-            else:
-                self.progress_update.emit(88, "Loading moves for pattern detection...")
-                precomputed_moves = [None] * n_for_moves
+                        precomputed_moves[idx] = None
             
             # Detect error patterns (using summaries already calculated in parallel)
             self.progress_update.emit(90, "Detecting error patterns...")
@@ -375,6 +377,10 @@ class PlayerStatsController(QObject):
     players_ready = pyqtSignal(list)  # List of (player_name, game_count, analyzed_count) tuples for dropdown
     player_selection_cleared = pyqtSignal()  # Emitted when player selection is cleared
     source_selection_changed = pyqtSignal(int)  # Emitted when source selection changes (0=None, 1=Active, 2=All)
+    player_stats_time_series_changed = pyqtSignal()
+    player_stats_activity_heatmap_changed = pyqtSignal()
+    player_stats_accuracy_distribution_changed = pyqtSignal()
+    player_stats_error_patterns_changed = pyqtSignal()
     
     def __init__(
         self,
@@ -451,7 +457,65 @@ class PlayerStatsController(QObject):
         
         # Connect to database panel model
         self._connect_to_database_panel_model()
-    
+
+        settings_model = UserSettingsService.get_instance().get_model()
+        settings_model.player_stats_time_series_changed.connect(self.player_stats_time_series_changed)
+        settings_model.player_stats_activity_heatmap_changed.connect(
+            self.player_stats_activity_heatmap_changed
+        )
+        settings_model.player_stats_accuracy_distribution_changed.connect(
+            self.player_stats_accuracy_distribution_changed
+        )
+        settings_model.player_stats_error_patterns_changed.connect(
+            self.player_stats_error_patterns_changed
+        )
+
+    def get_player_stats_section_visibility(self) -> Dict[str, bool]:
+        """Return the Player Stats section visibility map."""
+        return dict(UserSettingsService.get_instance().get_model().get_player_stats_section_visibility())
+
+    def set_player_stats_section_visible(self, section_id: str, visible: bool) -> None:
+        """Persist visibility for one Player Stats section."""
+        UserSettingsService.get_instance().update_player_stats_section_visibility(
+            str(section_id), bool(visible)
+        )
+
+    def set_player_stats_section_visibility_map(self, visibility: Dict[str, bool]) -> None:
+        """Replace the Player Stats section visibility map."""
+        UserSettingsService.get_instance().set_player_stats_section_visibility_map(visibility)
+
+    def get_player_stats_time_series(self) -> Dict[str, Any]:
+        """Return Player Stats time-series user settings."""
+        return dict(UserSettingsService.get_instance().get_model().get_player_stats_time_series())
+
+    def get_player_stats_activity_heatmap(self) -> Dict[str, Any]:
+        """Return Player Stats activity-heatmap user settings."""
+        return dict(UserSettingsService.get_instance().get_model().get_player_stats_activity_heatmap())
+
+    def get_player_stats_error_patterns(self) -> Dict[str, Any]:
+        """Return Player Stats error-pattern user settings."""
+        return dict(UserSettingsService.get_instance().get_model().get_player_stats_error_patterns())
+
+    def update_player_stats_error_patterns(self, partial: Dict[str, Any]) -> None:
+        """Update Player Stats error-pattern user settings."""
+        UserSettingsService.get_instance().update_player_stats_error_patterns(partial)
+
+    def get_player_stats_active_profile(self) -> str:
+        """Return the active Player Stats profile name."""
+        return UserSettingsService.get_instance().get_model().get_player_stats_active_profile()
+
+    def apply_current_time_series_binning(self) -> None:
+        """Rebin the current aggregated stats from the active time-series settings."""
+        if self.current_stats is None:
+            return
+        from app.services.player_stats_service import apply_player_stats_time_series_binning
+
+        apply_player_stats_time_series_binning(
+            self.current_stats,
+            self.config,
+            self.get_player_stats_time_series(),
+        )
+
     def notify_bulk_analysis_started(self) -> None:
         """Pause player-stats recalculation while bulk analysis runs; cancel any in-flight stats worker."""
         self._bulk_analysis_active = True

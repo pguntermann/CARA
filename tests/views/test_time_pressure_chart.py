@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import QApplication
 
 from app.config.config_loader import ConfigLoader
 from app.services.player_stats_clock_service import ClockBandStats
-from app.views.detail_player_stats_view import TimePressureChartWidget
+from app.views.widgets.player_stats_time_pressure_chart_widget import TimePressureChartWidget
 
 
 class TestTimePressureChartHover(unittest.TestCase):

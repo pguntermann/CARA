@@ -22,7 +22,10 @@ from app.services.player_stats_accuracy_distribution_user import (
 )
 from app.services.user_settings_service import UserSettingsService
 from app.utils.font_utils import resolve_font_family, scale_font_size
-from app.views.detail_player_stats_view import _draw_bin_data_x_marker, _smooth_polyline_path
+from app.views.widgets.player_stats_chart_helpers import (
+    _draw_bin_data_x_marker,
+    _smooth_polyline_path,
+)
 
 
 def _parse_color_ranges_list(raw: Any) -> List[Tuple[float, QColor]]:

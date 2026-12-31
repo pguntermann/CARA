@@ -13,7 +13,8 @@ from PyQt6.QtWidgets import QApplication
 
 from app.config.config_loader import ConfigLoader
 from app.controllers.player_stats_controller import PlayerStatsController
-from app.views.detail_player_stats_view import DetailPlayerStatsView, _OpeningGamesLink
+from app.views.detail_player_stats_view import DetailPlayerStatsView
+from app.views.widgets.player_stats_openings_link import _OpeningGamesLink
 
 
 class _Game:
