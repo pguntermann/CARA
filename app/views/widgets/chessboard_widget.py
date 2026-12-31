@@ -121,9 +121,10 @@ class ChessBoardWidget(QWidget):
         self.castling_rights_widget.setVisible(False)
         self._setup_chrome_drag()
 
-        from app.views.widgets.chessboard_3d_widget import ChessBoard3DWidget
-        self.board_3d_widget = ChessBoard3DWidget(self.config, self)
-        self.board_3d_widget.setVisible(False)
+        # Construct the OpenGL 3D board only when 3D mode is enabled. A hidden
+        # QOpenGLWidget still forces Qt to use an OpenGL backing store for the
+        # whole main window.
+        self.board_3d_widget = None
         self._use_3d_board = False
         
         # Create positional heat-map overlay (will be set later via set_positional_heatmap_model)
@@ -2981,11 +2982,26 @@ class ChessBoardWidget(QWidget):
             self._load_position_from_model()
             self.update()
 
+    def _ensure_3d_board_widget(self):
+        """Create the OpenGL 3D board on first use."""
+        widget = getattr(self, "board_3d_widget", None)
+        if widget is not None:
+            return widget
+        from app.views.widgets.chessboard_3d_widget import ChessBoard3DWidget
+        widget = ChessBoard3DWidget(self.config, self)
+        widget.setVisible(False)
+        self.board_3d_widget = widget
+        return widget
+
     def set_use_3d_board(self, use_3d: bool) -> None:
         """Show or hide the 3D board surface."""
-        widget = getattr(self, "board_3d_widget", None)
-        if widget is None:
-            return
+        if use_3d:
+            widget = self._ensure_3d_board_widget()
+        else:
+            widget = getattr(self, "board_3d_widget", None)
+            if widget is None:
+                self._use_3d_board = False
+                return
         widget.setVisible(bool(use_3d))
         self._use_3d_board = bool(use_3d)
         self._invalidate_cache()

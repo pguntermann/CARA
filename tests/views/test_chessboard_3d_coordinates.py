@@ -21,6 +21,19 @@ class TestChessBoard3DCoordinates(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
         cls.config = ConfigLoader().load()
 
+    def test_3d_widget_is_created_only_when_enabled(self) -> None:
+        board = ChessBoardWidget(self.config, BoardModel(), EvaluationModel())
+        self.assertIsNone(board.board_3d_widget)
+        board.set_use_3d_board(False)
+        self.assertIsNone(board.board_3d_widget)
+        board.set_use_3d_board(True)
+        self.assertIsNotNone(board.board_3d_widget)
+        self.assertFalse(board.board_3d_widget.isHidden())
+        board.set_use_3d_board(False)
+        self.assertIsNotNone(board.board_3d_widget)
+        self.assertTrue(board.board_3d_widget.isHidden())
+        board.close()
+
     def test_3d_coordinate_toggle_keeps_board_size(self) -> None:
         board = ChessBoardWidget(self.config, BoardModel(), EvaluationModel())
         board.resize(800, 700)
