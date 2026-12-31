@@ -13,7 +13,8 @@ from PyQt6.QtWidgets import QApplication
 from app.config.config_loader import ConfigLoader
 from app.services.game_summary_clock_service import build_game_summary_clock
 from app.services.game_summary_service import PlayerStatistics
-from app.views.detail_summary_view import ClickableMoveLabel, DetailSummaryView
+from app.views.detail_summary_view import DetailSummaryView
+from app.views.widgets.clickable_move_label import ClickableMoveLabel
 
 
 _PGN = """[TimeControl "300+0"]

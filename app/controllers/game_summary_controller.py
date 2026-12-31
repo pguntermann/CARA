@@ -10,7 +10,14 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 from app.models.game_model import GameModel
 from app.models.moveslist_model import MovesListModel, MoveData
-from app.services.game_summary_clock_service import annotate_summary_clock
+from app.services.game_summary_clock_service import (
+    GameSummaryClock,
+    RemainingTimeSeries,
+    annotate_summary_clock,
+    build_game_summary_clock,
+    build_remaining_time_series,
+    move_clock_contexts,
+)
 from app.services.game_summary_service import GameSummaryService, GameSummary, GameHighlight
 from app.services.logging_service import LoggingService
 
@@ -37,6 +44,10 @@ class GameSummaryController(QObject):
         self.current_summary: Optional[GameSummary] = None
         self._latest_moves: List[MoveData] = []
         self._last_unavailable_reason: str = "not_analyzed"
+        self._clock_pgn: Optional[str] = None
+        self._game_clock: Optional[GameSummaryClock] = None
+        self._remaining_time_series: Optional[RemainingTimeSeries] = None
+        self._clock_contexts: Dict[int, Any] = {}
 
         if self._game_model:
             self._game_model.is_game_analyzed_changed.connect(self._on_analysis_status_changed)
@@ -69,10 +80,9 @@ class GameSummaryController(QObject):
             if self._game_model and self._game_model.active_game:
                 game_result = self._game_model.active_game.result
             summary = self.summary_service.calculate_summary(moves, len(moves), game_result=game_result)
-            pgn = ""
-            if self._game_model and self._game_model.active_game:
-                pgn = str(self._game_model.active_game.pgn or "")
+            pgn = self._active_game_pgn()
             summary = annotate_summary_clock(summary, pgn, self.config)
+            self._ensure_clock_data()
         except Exception as e:
             # Avoid crashing the UI; surface a generic error state
             # Log the exception to console for debugging
@@ -96,6 +106,41 @@ class GameSummaryController(QObject):
     def get_last_unavailable_reason(self) -> str:
         """Return the most recent reason for summary unavailability."""
         return self._last_unavailable_reason
+
+    def get_game_clock(self) -> Optional[GameSummaryClock]:
+        """Return the already-built clock summary for the active game."""
+        self._ensure_clock_data()
+        return self._game_clock
+
+    def get_remaining_time_series(self) -> Optional[RemainingTimeSeries]:
+        """Return the already-built remaining-clock series for the active game."""
+        self._ensure_clock_data()
+        return self._remaining_time_series
+
+    def get_move_clock_contexts(self) -> Dict[int, Any]:
+        """Return per-ply clock context for hover popups."""
+        self._ensure_clock_data()
+        return self._clock_contexts
+
+    def _active_game_pgn(self) -> str:
+        if self._game_model and self._game_model.active_game:
+            return str(self._game_model.active_game.pgn or "")
+        return ""
+
+    def _ensure_clock_data(self) -> None:
+        """Build clock series from the active PGN once per game text."""
+        pgn = self._active_game_pgn()
+        if self._clock_pgn == pgn:
+            return
+        self._clock_pgn = pgn
+        if not pgn:
+            self._game_clock = None
+            self._remaining_time_series = None
+            self._clock_contexts = {}
+            return
+        self._game_clock = build_game_summary_clock(pgn)
+        self._remaining_time_series = build_remaining_time_series(pgn)
+        self._clock_contexts = move_clock_contexts(pgn)
 
     def get_highlights_html(self) -> str:
         """Build the highlights section as HTML for debugging/export."""

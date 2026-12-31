@@ -14,7 +14,8 @@ from PyQt6.QtWidgets import QApplication
 
 from app.config.config_loader import ConfigLoader
 from app.models.moveslist_model import MoveData
-from app.views.detail_summary_view import DetailSummaryView, EvaluationGraphWidget
+from app.views.detail_summary_view import DetailSummaryView
+from app.views.widgets.evaluation_graph_widget import EvaluationGraphWidget
 
 
 _PGN = """[TimeControl "300"]

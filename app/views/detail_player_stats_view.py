@@ -42,7 +42,7 @@ from app.views.widgets.caret_hover_tips import CaretHoverTips
 from app.views.dialogs.regex_editor_dialog import edit_regex
 from app.views.style.line_edit import generate_line_edit_stylesheet
 from app.views.widgets.regex_syntax import RegexPatternLine, regex_token_colors
-from app.views.detail_summary_view import PieChartWidget
+from app.views.widgets.pie_chart_widget import PieChartWidget
 from typing import Callable, Dict, Any, Optional, List, Tuple, TYPE_CHECKING
 from app.models.database_model import DatabaseModel
 

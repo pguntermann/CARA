@@ -17,7 +17,8 @@ from app.config.config_loader import ConfigLoader
 from app.services.game_summary_clock_service import build_remaining_time_series
 from app.models.moveslist_model import MoveData
 from app.services.game_summary_service import GameSummary, PhaseStatistics, PlayerStatistics
-from app.views.detail_summary_view import DetailSummaryView, TimeEconomyChartWidget
+from app.views.detail_summary_view import DetailSummaryView
+from app.views.widgets.time_economy_chart_widget import TimeEconomyChartWidget
 
 
 _CLOCK_PGN = """[TimeControl "300+0"]
