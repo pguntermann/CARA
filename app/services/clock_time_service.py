@@ -37,6 +37,16 @@ class ClockSnapshot:
 
 
 @dataclass(frozen=True)
+class BoardClockDisplay:
+    """Clock readings and visibility flags for the board widgets."""
+
+    has_data: bool
+    show_clk: bool
+    show_emt: bool
+    snapshot: Optional[ClockSnapshot]
+
+
+@dataclass(frozen=True)
 class GameClockData:
     """Reusable clock timeline for one parsed game."""
 
@@ -246,6 +256,48 @@ def clock_snapshot_from_pgn(pgn_text: str, path: Sequence[int]) -> Optional[Cloc
     if game is None:
         return None
     return clock_snapshot_at_path(game, path)
+
+
+def board_clock_display_from_game(
+    game: Optional[chess.pgn.Game],
+    clock_data: Optional[GameClockData],
+    path: Sequence[int],
+) -> BoardClockDisplay:
+    """Select the board clock snapshot and visibility flags for ``path``."""
+    has_data = bool(clock_data is not None and clock_data.has_clock_data())
+    snapshot = None
+    if has_data and game is not None:
+        snapshot = clock_snapshot_at_path(game, path)
+    return BoardClockDisplay(
+        has_data=has_data,
+        show_clk=bool(has_data and clock_data is not None and clock_data.shows_remaining()),
+        show_emt=bool(has_data and clock_data is not None and clock_data.shows_elapsed()),
+        snapshot=snapshot,
+    )
+
+
+class BoardClockCache:
+    """Parse an active PGN once and return board clock snapshots as the path changes."""
+
+    def __init__(self) -> None:
+        self._pgn = ""
+        self._parsed_game: Optional[chess.pgn.Game] = None
+        self._clock_data: Optional[GameClockData] = None
+
+    def display_for(self, pgn: str, path: Sequence[int]) -> BoardClockDisplay:
+        """Return clock display state for ``pgn`` at ``path``."""
+        text = pgn or ""
+        if text != self._pgn:
+            self._pgn = text
+            self._parsed_game = (
+                chess.pgn.read_game(io.StringIO(text)) if text.strip() else None
+            )
+            self._clock_data = (
+                parse_game_clocks_from_game(self._parsed_game)
+                if self._parsed_game is not None
+                else None
+            )
+        return board_clock_display_from_game(self._parsed_game, self._clock_data, path)
 
 
 def _starts_from_standard_position(game: chess.pgn.Game) -> bool:

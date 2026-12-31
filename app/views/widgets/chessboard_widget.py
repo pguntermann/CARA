@@ -20,11 +20,9 @@ from PyQt6.QtGui import (
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtCore import Qt, QRect, QRectF, QPointF, QTimer, QPoint, QByteArray, QVariantAnimation, QEasingCurve, QEvent
 from pathlib import Path
-import io
 import sys
 from colorsys import rgb_to_hls, hls_to_rgb
 import chess
-import chess.pgn
 from dataclasses import dataclass
 from typing import Dict, Any, Optional, List, Tuple, TYPE_CHECKING
 
@@ -41,10 +39,7 @@ from app.views.widgets.evaluation_bar_widget import EvaluationBarWidget
 from app.views.widgets.game_tags_widget import GameTagsWidget
 from app.views.widgets.castling_rights_widget import CastlingRightsWidget
 from app.views.widgets.clock_widget import ClockWidget
-from app.services.clock_time_service import (
-    clock_snapshot_at_path,
-    parse_game_clocks_from_game,
-)
+from app.services.clock_time_service import BoardClockCache
 from app.services.board_widget_layout import (
     STRETCH_WIDGETS,
     WIDGET_LABELS,
@@ -117,9 +112,7 @@ class ChessBoardWidget(QWidget):
         self.white_clock_widget.setVisible(False)
         self.black_clock_widget = ClockWidget(self.config, is_white=False, parent=self)
         self.black_clock_widget.setVisible(False)
-        self._clock_game_data = None
-        self._clock_parsed_game = None
-        self._clock_pgn = ""
+        self._clock_cache = BoardClockCache()
         self._clock_snapshot = None
 
         # Castling rights widget (pills) anchored near the turn indicator.
@@ -3750,24 +3743,14 @@ class ChessBoardWidget(QWidget):
 
         game = self._game_model.active_game if self._game_model is not None else None
         pgn = (getattr(game, "pgn", None) or "") if game is not None else ""
-        if pgn != self._clock_pgn:
-            self._clock_pgn = pgn
-            self._clock_parsed_game = chess.pgn.read_game(io.StringIO(pgn)) if pgn.strip() else None
-            self._clock_game_data = (
-                parse_game_clocks_from_game(self._clock_parsed_game)
-                if self._clock_parsed_game is not None
-                else None
-            )
-
-        has_data = bool(self._clock_game_data is not None and self._clock_game_data.has_clock_data())
         path = self._game_model.get_active_path() if self._game_model is not None else ()
-        snapshot = None
-        if has_data and self._clock_parsed_game is not None:
-            snapshot = clock_snapshot_at_path(self._clock_parsed_game, path)
+        display = self._clock_cache.display_for(pgn, path)
+        has_data = display.has_data
+        snapshot = display.snapshot
         self._clock_snapshot = snapshot
 
-        show_clk = bool(has_data and self._clock_game_data.shows_remaining())
-        show_emt = bool(has_data and self._clock_game_data.shows_elapsed())
+        show_clk = display.show_clk
+        show_emt = display.show_emt
         before = (
             white.isVisible(),
             black.isVisible(),
