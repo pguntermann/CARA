@@ -296,7 +296,7 @@
                 <ul>
                     <li><strong>PGN Database Management:</strong> Complete management of chess game collections stored in PGN format. The system supports opening multiple PGN databases simultaneously, each displayed in its own tab for easy navigation. Powerful search functionality allows you to find games by player names, dates, openings, results, and other criteria. Built-in deduplication helps identify and remove duplicate games across databases. Bulk Operations allow you to efficiently perform repeatable database maintenance tasks. Import games from local PGN files or directly from online platforms like Lichess and Chess.com, with support for filtering by date range, game type, and other criteria.</li>
                     
-                    <li><strong>Interactive Chessboard:</strong> Beautiful, feature-rich chessboard at the heart of the application, providing an intuitive visual interface for game review and analysis. The board integrates seamlessly with game analysis and manual analysis through extensive visual indicators. Played move arrows highlight the last move made in the game, while best alternative move arrows indicate superior moves found during analysis. During manual analysis, PV1, PV2, and PV3 arrows display the principal variations from MultiPV analysis, allowing you to explore multiple candidate moves simultaneously. All arrows can be individually shown or hidden to customize the display according to your analysis needs. The board features a positional heatmap overlay that visualizes positional factors like weak squares, passed pawns, outposts, piece activity, and king safety through color-coded gradients. Additional toggleable elements include coordinate labels, turn indicator, game information panel, evaluation bar, and material widget. All visual elements are fully customizable through the configuration system.</li>
+                    <li><strong>Interactive Chessboard:</strong> Beautiful, feature-rich chessboard at the heart of the application, providing an intuitive visual interface for game review and analysis. The board integrates seamlessly with game analysis and manual analysis through extensive visual indicators. Played move arrows highlight the last move made in the game, while best alternative move arrows indicate superior moves found during analysis. During manual analysis, PV1, PV2, and PV3 arrows display the principal variations from MultiPV analysis, allowing you to explore multiple candidate moves simultaneously. All arrows can be individually shown or hidden to customize the display according to your analysis needs. The board features a positional heatmap overlay that visualizes positional factors like weak squares, passed pawns, outposts, piece activity, and king safety through color-coded gradients. Additional toggleable elements include coordinate labels, turn indicator, game information panel, evaluation bar, and material widget. You can switch to an optional 3D board view, or use Focus Mode to hide the surrounding board widgets and concentrate on the position. All visual elements are fully customizable through the configuration system.</li>
                     
                     <li><strong>Game Analysis:</strong> Automatic analysis of chess games using UCI-compatible chess engines, with move assessment through MultiPV (Multiple Principal Variations) analysis and before-and-after position evaluation. The system analyzes each move by comparing the position before and after the move, evaluating multiple candidate moves simultaneously, and calculating Centipawn Loss (CPL) to classify moves as Good, Inaccuracy, Mistake, Blunder, or Brilliant. An optional brilliancy detection step can use a separate engine from the main game analysis, so you can for example use a fast engine for the main analysis and another for brilliancy detection. This approach provides detailed evaluation metrics and move quality assessments. Supports both single game analysis and bulk analysis of entire databases.</li>
                     
@@ -658,6 +658,14 @@
                 
                 <p>Rotate the board 180 degrees using the <code>X</code> key or <span class="menu-item">Board → Rotate Board</span>. Rotation is visual only and does not change the position—FEN notation always represents positions from White's perspective.</p>
 
+                <p><strong>3D Board:</strong> Switch to a three-dimensional view with <code>Alt+D</code> / <code>⌥+D</code> or <span class="menu-item">Board → 3D Board</span>. The same command returns you to the 2D board. Analysis arrows and piece-trajectory paths are shown on the 3D board as well. The positional heatmap overlay is shown on the 2D board.</p>
+
+                <img src="screenshots/3dboard.png" alt="CARA 3D Board - Three-dimensional chessboard showing pieces, coordinates, analysis arrows, and piece-trajectory paths" style="max-width: 100%; height: auto; margin: 25px auto; border-radius: 5px; border: 1px solid rgb(60, 60, 65);" />
+
+                <p>On the 3D board, drag with the left mouse button to rotate the view around the board. Use the mouse wheel to zoom in or out. You can also zoom with <code>+</code> and <code>-</code>. Right-click still opens the board context menu. Rotate Board and the other board toggles continue to work in the 3D view.</p>
+
+                <p><strong>Focus Mode:</strong> Hide the game-information header and the board widgets around the chessboard with <code>Alt+F</code> / <code>⌥+F</code> or <span class="menu-item">Board → Focus Mode</span>. The widgets themselves keep their previous Show settings, so turning Focus Mode off restores the same layout. Focus Mode works with both the 2D and 3D boards.</p>
+
                 <p>When you are viewing a <strong>variation</strong> (sideline) position with variation navigation enabled, the board uses a distinct theme appearance—typically a different frame color, square colors, and last-move highlight—so it is clear you are off the main line. These colors are defined in the theme / style config files under <code>ui.panels.main.board.variation_appearance</code> (see <a href="#customizing-themes">section 7.1.4</a>).</p>
 
                 <p><strong>Context menu:</strong> You can also <strong>right-click</strong> on the chessboard to open a context menu with quick access to common actions. These entries mirror the corresponding options from the menu bar.</p>
@@ -687,7 +695,7 @@
                     <li>Opening ECO code and name (e.g., "A00 - Unknown Opening")</li>
                 </ul>
                 <p>When an Opening Encyclopedia article matches the displayed opening, a small ⓘ symbol appears next to the opening name. Click it to open the article. See <a href="#opening-encyclopedia">section 4.5.4.1</a> for details.</p>
-                <p>Toggle visibility with <code>Alt+I</code> / <code>⌥+I</code> or <span class="menu-item">Board → Show Game Info</span>.</p>
+                <p>Toggle visibility with <code>Alt+I</code> / <code>⌥+I</code> or <span class="menu-item">Board → Show Game Info</span>. Focus Mode also hides this header while it is on, without changing the Show Game Info setting.</p>
                 
                 <h5 id="evaluation-bar">4.3.3 Evaluation Bar</h5>
                 <p>The evaluation bar appears on the left side of the chessboard by default and shows the engine's evaluation of the current position. You can drag the bar to any edge of the board (see <a href="#board-widget-layout">section 4.3.10</a>). The bar uses white and black colors. On the left or right it is vertical: positive values (White advantage) are shown in white extending upward from the center, and negative values (Black advantage) are shown in black extending downward from the center. On the top or bottom it is horizontal: White's advantage grows rightward from the center, and Black's advantage grows leftward. The scale ranges from -1000 to +1000 centipawns, with division marks at 100, 200, 300, 500, and 1000 centipawns to help gauge the evaluation magnitude. Toggle with <code>Alt+E</code> / <code>⌥+E</code> or <span class="menu-item">Board → Show Evaluation Bar</span>. When the evaluation bar is shown, the status bar displays detailed engine information including the engine name, search depth, evaluation score, principal variation, and performance metrics such as nodes per second and hash table usage. The bar always evaluates the position currently shown on the board—including variation (sideline) positions when you navigate into them.</p>
@@ -1143,6 +1151,9 @@
                 <h5>4.6.2 Board Controls</h5>
                 <ul>
                     <li><code>X</code>: Rotate the board 180 degrees</li>
+                    <li><code>Alt+D</code> / <code>⌥+D</code>: Toggle the 3D board</li>
+                    <li><code>Alt+F</code> / <code>⌥+F</code>: Toggle Focus Mode</li>
+                    <li><code>+</code> / <code>-</code>: Zoom the 3D board in or out</li>
                     <li><code>Alt+C</code> / <code>⌥+C</code>: Toggle coordinates display</li>
                     <li><code>Alt+T</code> / <code>⌥+T</code>: Toggle turn indicator</li>
                     <li><code>Alt+P</code> / <code>⌥+P</code>: Toggle played move arrow</li>
@@ -2362,86 +2373,94 @@
                 <h5>6.3.1 Rotate Board</h5>
                 <p><strong>Shortcut:</strong> <code>X</code></p>
                 <p>Toggles the board orientation, rotating it 180 degrees. This is useful for viewing positions from the opposite side's perspective.</p>
+
+                <h5>6.3.2 3D Board</h5>
+                <p><strong>Shortcut:</strong> <code>Alt+D</code> / <code>⌥+D</code></p>
+                <p>Switches between the 2D chessboard and the 3D board view. On the 3D board, drag with the left mouse button to rotate the view, and use the mouse wheel or <code>+</code> / <code>-</code> to zoom.<br>See <a href="#chessboard">section 4.3.1</a> for more information.</p>
+
+                <h5>6.3.3 Focus Mode</h5>
+                <p><strong>Shortcut:</strong> <code>Alt+F</code> / <code>⌥+F</code></p>
+                <p>Hides the game-information header and the board widgets around the chessboard so the position has more space. Widget Show settings are kept and restored when Focus Mode is turned off.<br>See <a href="#chessboard">section 4.3.1</a> for more information.</p>
                 
-                <h5>6.3.2 Show Game Info</h5>
+                <h5>6.3.4 Show Game Info</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+I</code> / <code>⌥+I</code></p>
                 <p>Toggles the display of game information (players, result, date, etc.) above the chessboard.</p>
                 
-                <h5>6.3.3 Show Coordinates</h5>
+                <h5>6.3.5 Show Coordinates</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+C</code> / <code>⌥+C</code></p>
                 <p>Toggles the display of coordinate labels (a-h, 1-8) around the chessboard edges.</p>
                 
-                <h5>6.3.4 Show Turn Indicator</h5>
+                <h5>6.3.6 Show Turn Indicator</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+T</code> / <code>⌥+T</code></p>
                 <p>Toggles the display of the turn indicator showing which side is to move.<br>See <a href="#turn-indicator">section 4.3.7</a> for more information.</p>
                 
-                <h5>6.3.5 Show Castling Rights</h5>
+                <h5>6.3.7 Show Castling Rights</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+R</code> / <code>⌥+R</code></p>
                 <p>Toggles the display of the castling-rights widget (KQkq) around the board, showing which castling options are still available in the current position.<br>See <a href="#castling-rights-widget">section 4.3.5</a> and <a href="#board-widget-layout">section 4.3.10</a> for more information.</p>
                 
-                <h5>6.3.6 Show Material</h5>
+                <h5>6.3.8 Show Material</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+U</code> / <code>⌥+U</code></p>
                 <p>Toggles the display of the material widget showing captured pieces and material difference.<br>See <a href="#material-widget">section 4.3.4</a> for more information.</p>
                 
-                <h5>6.3.7 Show Game Tags</h5>
+                <h5>6.3.9 Show Game Tags</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+G</code></p>
                 <p>Toggles the visibility of the <a href="#game-tagging">Game Tags widget</a> around the chessboard.<br>See <a href="#game-tags-widget">section 4.3.6</a> and <a href="#board-widget-layout">section 4.3.10</a> for more information.</p>
                 
-                <h5>6.3.8 Show White Clock</h5>
+                <h5>6.3.10 Show White Clock</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+W</code> / <code>⌥+W</code></p>
                 <p>Toggles the White clock widget. The widget appears only when the active game contains encoded clock times.<br>See <a href="#clock-widgets">section 4.3.9</a> and <a href="#board-widget-layout">section 4.3.10</a> for more information.</p>
 
-                <h5>6.3.9 Show Black Clock</h5>
+                <h5>6.3.11 Show Black Clock</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+K</code> / <code>⌥+K</code></p>
                 <p>Toggles the Black clock widget. The widget appears only when the active game contains encoded clock times.<br>See <a href="#clock-widgets">section 4.3.9</a> and <a href="#board-widget-layout">section 4.3.10</a> for more information.</p>
 
-                <h5>6.3.10 Show Evaluation Bar</h5>
+                <h5>6.3.12 Show Evaluation Bar</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+E</code> / <code>⌥+E</code></p>
                 <p>Toggles the display of the evaluation bar showing the engine's assessment of the current position.<br>See <a href="#evaluation-bar">section 4.3.3</a> for more information.</p>
                 
-                <h5>6.3.11 Show Positional Heat-map</h5>
+                <h5>6.3.13 Show Positional Heat-map</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+H</code> / <code>⌥+H</code></p>
                 <p>Toggles the display of the positional heatmap overlay showing positional factors through color-coded gradients.<br>See <a href="#positional-heatmap">section 4.3.8</a> for detailed information.</p>
                 
-                <h5>6.3.12 Show Played Move</h5>
+                <h5>6.3.14 Show Played Move</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+P</code> / <code>⌥+P</code></p>
                 <p>Toggles the display of an arrow on the chessboard indicating the last move played in the game.</p>
                 
-                <h5>6.3.13 Show Best Next Move</h5>
+                <h5>6.3.15 Show Best Next Move</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+B</code> / <code>⌥+B</code></p>
                 <p>Toggles the display of an arrow showing the engine's best recommended move (PV1) from manual analysis.</p>
                 
-                <h5>6.3.14 Show Next Best Move (PV2)</h5>
+                <h5>6.3.16 Show Next Best Move (PV2)</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+2</code> / <code>⌥+2</code></p>
                 <p>Toggles the display of an arrow showing the engine's second-best recommended move (PV2) from manual analysis.</p>
                 
-                <h5>6.3.15 Show Next Best Move (PV3)</h5>
+                <h5>6.3.17 Show Next Best Move (PV3)</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+3</code> / <code>⌥+3</code></p>
                 <p>Toggles the display of an arrow showing the engine's third-best recommended move (PV3) from manual analysis.</p>
                 
-                <h5>6.3.16 Show Best Alternative Move</h5>
+                <h5>6.3.18 Show Best Alternative Move</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+A</code> / <code>⌥+A</code></p>
                 <p>Toggles the display of an arrow showing the best alternative move found during game analysis (the move that should have been played instead of the actual move).</p>
 
-                <h5>6.3.17 Show Move Classification Icons</h5>
+                <h5>6.3.19 Show Move Classification Icons</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+4</code> / <code>⌥+4</code></p>
                 <p>Toggles small badges on the played move's destination square that show the move assessment (e.g. book move, best move, good move, brilliant, inaccuracy, mistake, miss, blunder). Available once the game has been analyzed.</p>
 
-                <h5>6.3.18 Show Annotations Layer</h5>
+                <h5>6.3.20 Show Annotations Layer</h5>
                 <p><strong>Shortcut:</strong> <code>Alt+L</code> / <code>⌥+L</code></p>
                 <p>Toggles the visibility of the annotations layer on the chessboard, showing or hiding all custom annotations (text, arrows, circles, squares).<br>See <a href="#adding-annotations">section 5.8</a> for more information.</p>
 
-                <h5>6.3.19 Path trajectory style</h5>
+                <h5>6.3.21 Path trajectory style</h5>
                 <p>Selects the visual style for piece trajectory lines displayed during positional plan exploration:</p>
                 <ul>
                     <li><strong>Straight:</strong> Trajectory lines are drawn as straight segments between squares.</li>
                     <li><strong>Bezier:</strong> Trajectory lines are drawn as smooth Bezier curves connecting squares.</li>
                 </ul>
 
-                <h5>6.3.20 Lock widget layout</h5>
+                <h5>6.3.22 Lock widget layout</h5>
                 <p>Toggles whether the board widgets can be dragged. When locked, the current arrangement stays fixed until you unlock it.<br>See <a href="#board-widget-layout">section 4.3.10</a> for more information.</p>
 
-                <h5>6.3.21 Reset widget layout</h5>
+                <h5>6.3.23 Reset widget layout</h5>
                 <p>Restores the default arrangement: evaluation bar on the left; both clocks at the bottom right; material, Game Tags, turn indicator, and castling rights on the right.<br>See <a href="#board-widget-layout">section 4.3.10</a> for more information.</p>
             </div>
 
@@ -3014,6 +3033,9 @@
                 <p>Shortcuts for toggling board display elements:</p>
                 <ul>
                     <li><code>X</code>: Rotate board 180 degrees</li>
+                    <li><code>Alt+D</code> / <code>⌥+D</code>: Toggle the 3D board</li>
+                    <li><code>Alt+F</code> / <code>⌥+F</code>: Toggle Focus Mode</li>
+                    <li><code>+</code> / <code>-</code>: Zoom the 3D board in or out</li>
                     <li><code>Alt+C</code> / <code>⌥+C</code>: Toggle coordinates display</li>
                     <li><code>Alt+T</code> / <code>⌥+T</code>: Toggle turn indicator</li>
                     <li><code>Alt+I</code> / <code>⌥+I</code>: Toggle game information display</li>

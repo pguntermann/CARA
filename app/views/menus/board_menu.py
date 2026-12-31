@@ -30,6 +30,7 @@ def setup_board_menu(mw, menu_bar: QMenuBar) -> None:
 
     use_3d_board = board_visibility.get("use_3d_board", False)
     mw.use_3d_board_action = QAction("3D Board", mw)
+    mw.use_3d_board_action.setShortcut(QKeySequence("Alt+D"))
     mw.use_3d_board_action.setCheckable(True)
     mw.use_3d_board_action.setChecked(bool(use_3d_board))
     mw.use_3d_board_action.triggered.connect(mw.controller.toggle_3d_board)
@@ -37,6 +38,7 @@ def setup_board_menu(mw, menu_bar: QMenuBar) -> None:
 
     focus_mode = board_visibility.get("focus_mode", False)
     mw.focus_mode_action = QAction("Focus Mode", mw)
+    mw.focus_mode_action.setShortcut(QKeySequence("Alt+F"))
     mw.focus_mode_action.setCheckable(True)
     mw.focus_mode_action.setChecked(bool(focus_mode))
     mw.focus_mode_action.triggered.connect(mw.controller.toggle_focus_mode)
