@@ -2814,6 +2814,8 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
                     self._board_model.hide_other_arrows_during_plan_exploration_changed.disconnect(self._on_hide_other_arrows_during_plan_exploration_changed)
                 if hasattr(self._board_model, 'use_3d_board_changed'):
                     self._board_model.use_3d_board_changed.disconnect(self._on_use_3d_board_changed)
+                if hasattr(self._board_model, "focus_mode_changed"):
+                    self._board_model.focus_mode_changed.disconnect(self._on_focus_mode_changed)
             except TypeError:
                 # Signal was not connected, ignore
                 pass
@@ -2859,12 +2861,14 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
             model.turn_changed.connect(self._on_turn_changed)
         if hasattr(model, "use_3d_board_changed"):
             model.use_3d_board_changed.connect(self._on_use_3d_board_changed)
+        if hasattr(model, "focus_mode_changed"):
+            model.focus_mode_changed.connect(self._on_focus_mode_changed)
         
         # Initialize view with current model state
         self._load_position_from_model()
         self._update_turn_state()
         self._update_coordinates_visibility(model.show_coordinates)
-        self._update_turn_indicator_visibility(model.show_turn_indicator)
+        self._update_turn_indicator_visibility(self._chrome_shown(model.show_turn_indicator))
         self._update_playedmove_arrow_visibility(model.show_playedmove_arrow)
         self._update_bestnextmove_arrow_visibility(model.show_bestnextmove_arrow)
         self._update_pv2_arrow_visibility(model.show_pv2_arrow)
@@ -2879,24 +2883,24 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
         
         # Update evaluation bar visibility if model has it
         if hasattr(model, 'show_evaluation_bar'):
-            self.set_evaluation_bar_visible(model.show_evaluation_bar)
+            self.set_evaluation_bar_visible(self._chrome_shown(model.show_evaluation_bar))
         if hasattr(model, 'is_flipped'):
             self.set_evaluation_bar_flipped(model.is_flipped)
         
         # Update material widget visibility if model has it
         if hasattr(model, 'show_material_widget'):
-            self.set_material_widget_visible(model.show_material_widget)
+            self.set_material_widget_visible(self._chrome_shown(model.show_material_widget))
         if hasattr(model, 'is_flipped'):
             self.set_material_widget_flipped(model.is_flipped)
 
         # Update game tags widget visibility if model has it
         if hasattr(model, "show_game_tags_widget"):
-            self.set_game_tags_widget_visible(model.show_game_tags_widget)
+            self.set_game_tags_widget_visible(self._chrome_shown(model.show_game_tags_widget))
         self._refresh_clock_widgets()
 
         # Update castling rights widget visibility if model has it
         if hasattr(model, "show_castling_rights_widget"):
-            self.set_castling_rights_widget_visible(model.show_castling_rights_widget)
+            self.set_castling_rights_widget_visible(self._chrome_shown(model.show_castling_rights_widget))
         if hasattr(model, "widget_layout"):
             self.set_widget_layout(model.widget_layout)
         if hasattr(model, "lock_widget_layout"):
@@ -3362,7 +3366,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
         Args:
             show: True if turn indicator should be visible, False otherwise.
         """
-        self._update_turn_indicator_visibility(show)
+        self._update_turn_indicator_visibility(self._chrome_shown(show))
         self._reflow_chrome()
     
     def _update_turn_indicator_visibility(self, show: bool) -> None:
@@ -3686,11 +3690,11 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
         Args:
             show: True if material widget should be visible, False otherwise.
         """
-        self.set_material_widget_visible(show)
+        self.set_material_widget_visible(self._chrome_shown(show))
 
     def _on_castling_rights_widget_visibility_changed(self, show: bool) -> None:
         """Handle castling rights widget visibility change from model."""
-        self.set_castling_rights_widget_visible(show)
+        self.set_castling_rights_widget_visible(self._chrome_shown(show))
 
     def _on_widget_layout_changed(self) -> None:
         """Handle board chrome layout changes from the model."""
@@ -3854,7 +3858,7 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
     
     def _on_game_tags_widget_visibility_changed(self, show: bool) -> None:
         """Handle game tags widget visibility change from model."""
-        self.set_game_tags_widget_visible(show)
+        self.set_game_tags_widget_visible(self._chrome_shown(show))
 
     def set_game_tags_widget_visible(self, visible: bool) -> None:
         """Set game tags widget visibility and reflow board sizing."""
@@ -3877,8 +3881,35 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
         if model is None:
             return False
         if widget_id == "white_clock_widget":
-            return bool(getattr(model, "show_white_clock_widget", False))
-        return bool(getattr(model, "show_black_clock_widget", False))
+            preferred = bool(getattr(model, "show_white_clock_widget", False))
+        else:
+            preferred = bool(getattr(model, "show_black_clock_widget", False))
+        return self._chrome_shown(preferred)
+
+    def _chrome_shown(self, preferred: bool) -> bool:
+        """Return whether chrome should appear for the current Focus Mode."""
+        model = self._board_model
+        if model is not None and hasattr(model, "chrome_visible"):
+            return bool(model.chrome_visible(preferred))
+        return bool(preferred)
+
+    def _on_focus_mode_changed(self, _enabled: bool) -> None:
+        """Hide or restore board chrome widgets for Focus Mode."""
+        model = self._board_model
+        if model is None:
+            return
+        self._update_turn_indicator_visibility(self._chrome_shown(model.show_turn_indicator))
+        if hasattr(model, "show_evaluation_bar"):
+            self.set_evaluation_bar_visible(self._chrome_shown(model.show_evaluation_bar))
+        if hasattr(model, "show_material_widget"):
+            self.set_material_widget_visible(self._chrome_shown(model.show_material_widget))
+        if hasattr(model, "show_game_tags_widget"):
+            self.set_game_tags_widget_visible(self._chrome_shown(model.show_game_tags_widget))
+        if hasattr(model, "show_castling_rights_widget"):
+            self.set_castling_rights_widget_visible(self._chrome_shown(model.show_castling_rights_widget))
+        self._refresh_clock_widgets()
+        self._reflow_chrome()
+        self.update()
 
     def _refresh_clock_widgets(self) -> None:
         """Update clock readings and hide both widgets when the game has no clock data."""

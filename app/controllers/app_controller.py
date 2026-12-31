@@ -332,6 +332,14 @@ class AppController:
         status = "3D board shown" if use_3d else "2D board shown"
         self.set_status(status)
 
+    def toggle_focus_mode(self) -> None:
+        """Toggle Focus Mode, which hides board chrome and the game-info header."""
+        self.board_controller.toggle_focus_mode()
+        focus_mode = self.board_controller.get_board_model().focus_mode
+        self._update_board_visibility_setting("focus_mode", focus_mode)
+        status = "Focus Mode on" if focus_mode else "Focus Mode off"
+        self.set_status(status)
+
     def _update_board_visibility_setting(self, key: str, value: Any) -> None:
         """Persist a board-visibility option into the in-memory user settings model."""
         self.user_settings_service.update_board_visibility({key: value})
@@ -1446,6 +1454,7 @@ class AppController:
             "show_game_tags_widget": board_model.show_game_tags_widget,
             "widget_layout": board_model.widget_layout,
             "lock_widget_layout": board_model.lock_widget_layout,
+            "focus_mode": board_model.focus_mode,
         })
         
         # Update PGN visibility settings through UserSettingsService

@@ -40,8 +40,10 @@ class MainChessBoardView(QWidget):
         # Connect to board model for visibility (flip chrome is handled by ChessBoardWidget)
         if self._board_model:
             self._board_model.evaluation_bar_visibility_changed.connect(self._on_evaluation_bar_visibility_changed)
+            if hasattr(self._board_model, "focus_mode_changed"):
+                self._board_model.focus_mode_changed.connect(self._on_focus_mode_changed)
             # Set initial visibility
-            self._on_evaluation_bar_visibility_changed(self._board_model.show_evaluation_bar)
+            self._apply_evaluation_bar_visibility()
     
     def set_evaluation_model(self, model) -> None:
         """Set the evaluation model.
@@ -59,5 +61,15 @@ class MainChessBoardView(QWidget):
         Args:
             show: True if evaluation bar should be shown, False otherwise.
         """
-        if self.chessboard:
-            self.chessboard.set_evaluation_bar_visible(show)
+        self._apply_evaluation_bar_visibility()
+
+    def _on_focus_mode_changed(self, _enabled: bool) -> None:
+        """Hide or restore the evaluation bar for Focus Mode."""
+        self._apply_evaluation_bar_visibility()
+
+    def _apply_evaluation_bar_visibility(self) -> None:
+        """Show the evaluation bar only when requested and Focus Mode is off."""
+        if not self.chessboard or self._board_model is None:
+            return
+        show = self._board_model.chrome_visible(self._board_model.show_evaluation_bar)
+        self.chessboard.set_evaluation_bar_visible(show)

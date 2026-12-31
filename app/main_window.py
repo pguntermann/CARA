@@ -1362,6 +1362,15 @@ class MainWindow(QMainWindow):
         """Keep the Board menu 3D toggle and zoom shortcut actions in sync with the model."""
         self._update_use_3d_board_action_state(use_3d)
 
+    def _on_focus_mode_changed(self, enabled: bool) -> None:
+        """Keep the Board menu Focus Mode toggle in sync with the model."""
+        self._update_focus_mode_action_state(enabled)
+
+    def _update_focus_mode_action_state(self, enabled: bool) -> None:
+        """Update the Focus Mode menu action toggle state."""
+        if hasattr(self, "focus_mode_action"):
+            self.focus_mode_action.setChecked(bool(enabled))
+
     def _update_use_3d_board_action_state(self, use_3d: bool) -> None:
         """Update the 3D board menu toggle and zoom shortcut action enabled state."""
         if hasattr(self, "use_3d_board_action"):

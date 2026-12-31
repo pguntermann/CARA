@@ -226,6 +226,13 @@ class TestChessBoard3DScene(unittest.TestCase):
         assert disk is not None
         self.assertTrue(all(abs(y - 0.016) < 1e-9 for y in ribbon.positions[1::3]))
         self.assertTrue(all(abs(y - 0.018) < 1e-9 for y in disk.positions[1::3]))
+        hub = disk.positions[0:3]
+        first = disk.positions[disk.indices[1] * 3 : disk.indices[1] * 3 + 3]
+        second = disk.positions[disk.indices[2] * 3 : disk.indices[2] * 3 + 3]
+        edge_a = (first[0] - hub[0], first[2] - hub[2])
+        edge_b = (second[0] - hub[0], second[2] - hub[2])
+        upward = edge_a[1] * edge_b[0] - edge_a[0] * edge_b[1]
+        self.assertGreater(upward, 0.0)
 
     def test_bezier_trajectory_segment_leaves_the_straight_line(self) -> None:
         points = [

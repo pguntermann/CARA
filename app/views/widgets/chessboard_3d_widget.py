@@ -742,26 +742,7 @@ class ChessBoard3DWidget(QOpenGLWidget):
         if not self._arrow_meshes:
             return
         opacity = float(self._arrow_settings.opacity)
-        self._gl.glDisable(_GL_DEPTH_TEST)
-        self._gl.glDepthMask(False)
-        self._gl.glEnable(_GL_BLEND)
-        self._gl.glBlendFunc(_GL_SRC_ALPHA, _GL_ONE_MINUS_SRC_ALPHA)
-        for mesh, color in self._arrow_meshes:
-            self._draw_mesh(
-                mesh,
-                view_proj,
-                _identity(),
-                color,
-                None,
-                None,
-                0.0,
-                0.0,
-                unlit=True,
-                opacity=opacity,
-            )
-        self._gl.glDisable(_GL_BLEND)
-        self._gl.glDepthMask(True)
-        self._gl.glEnable(_GL_DEPTH_TEST)
+        self._draw_board_overlays(view_proj, self._arrow_meshes, opacity)
 
     def _clear_trajectory_meshes(self) -> None:
         for mesh, _color in self._trajectory_meshes:
@@ -860,11 +841,29 @@ class ChessBoard3DWidget(QOpenGLWidget):
             self._rebuild_trajectory_meshes()
         if not self._trajectory_meshes:
             return
-        self._gl.glDisable(_GL_DEPTH_TEST)
-        self._gl.glDepthMask(False)
+        self._draw_board_overlays(view_proj, self._trajectory_meshes, 1.0)
+
+    def _draw_board_overlays(
+        self,
+        view_proj: List[float],
+        meshes: List[Tuple[_GpuMesh, Tuple[float, float, float]]],
+        opacity: float,
+    ) -> None:
+        """Draw flat board overlays above the pieces, and hide them under the board."""
+        if self._gl is None or not meshes:
+            return
+        camera_above_board = self._camera is not None and self._camera.eye()[1] > 0.0
+        if camera_above_board:
+            # Match the 2D board: arrows and paths stay visible over the pieces.
+            self._gl.glDisable(_GL_DEPTH_TEST)
+            self._gl.glDepthMask(False)
+        else:
+            self._gl.glEnable(_GL_DEPTH_TEST)
+            self._gl.glDepthMask(True)
+        self._gl.glEnable(_GL_CULL_FACE)
         self._gl.glEnable(_GL_BLEND)
         self._gl.glBlendFunc(_GL_SRC_ALPHA, _GL_ONE_MINUS_SRC_ALPHA)
-        for mesh, color in self._trajectory_meshes:
+        for mesh, color in meshes:
             self._draw_mesh(
                 mesh,
                 view_proj,
@@ -875,9 +874,10 @@ class ChessBoard3DWidget(QOpenGLWidget):
                 0.0,
                 0.0,
                 unlit=True,
-                opacity=1.0,
+                opacity=opacity,
             )
         self._gl.glDisable(_GL_BLEND)
+        self._gl.glDisable(_GL_CULL_FACE)
         self._gl.glDepthMask(True)
         self._gl.glEnable(_GL_DEPTH_TEST)
 

@@ -180,6 +180,11 @@ class UserSettingsController:
         if show_evaluation_bar:
             # Use a small delay to ensure board model is fully initialized
             QTimer.singleShot(100, window._start_evaluation_if_bar_visible)
+
+        focus_mode = bool(board_visibility.get("focus_mode", False))
+        board_model.set_focus_mode(focus_mode)
+        if hasattr(window, "_update_focus_mode_action_state"):
+            window._update_focus_mode_action_state(focus_mode)
         
         # Show Played Move
         show_playedmove_arrow = board_visibility.get("show_playedmove_arrow", True)

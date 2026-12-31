@@ -881,6 +881,7 @@
     "show_annotations_layer": true,
     "enable_board_animations": true,
     "use_3d_board": false,
+    "focus_mode": false,
     "game_info_center_mode": "center_over_board",
     "lock_widget_layout": false,
     "widget_layout": {

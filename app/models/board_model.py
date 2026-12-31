@@ -54,6 +54,7 @@ class BoardModel(QObject):
     widget_layout_changed = pyqtSignal()  # Emitted when board chrome widgets change side or order
     widget_layout_lock_changed = pyqtSignal(bool)  # Emitted when chrome drag-and-drop is locked or unlocked
     use_3d_board_changed = pyqtSignal(bool)  # Emitted when the 2D/3D board view changes
+    focus_mode_changed = pyqtSignal(bool)  # Emitted when Focus Mode hides or restores board chrome
     
     def __init__(self, fen: Optional[str] = None) -> None:
         """Initialize the board model.
@@ -94,6 +95,7 @@ class BoardModel(QObject):
         self._widget_layout: Dict[str, Dict[str, Any]] = default_layout()
         self._lock_widget_layout = False
         self._use_3d_board = False
+        self._focus_mode = False
     
     @property
     def board(self) -> chess.Board:
@@ -787,4 +789,24 @@ class BoardModel(QObject):
     def toggle_use_3d_board(self) -> None:
         """Toggle between the 2D and 3D board views."""
         self.set_use_3d_board(not self._use_3d_board)
+
+    @property
+    def focus_mode(self) -> bool:
+        """Return whether Focus Mode is hiding board chrome and the game-info header."""
+        return self._focus_mode
+
+    def set_focus_mode(self, enabled: bool) -> None:
+        """Set whether Focus Mode hides board chrome and the game-info header."""
+        enabled = bool(enabled)
+        if self._focus_mode != enabled:
+            self._focus_mode = enabled
+            self.focus_mode_changed.emit(enabled)
+
+    def toggle_focus_mode(self) -> None:
+        """Toggle Focus Mode."""
+        self.set_focus_mode(not self._focus_mode)
+
+    def chrome_visible(self, preferred: bool) -> bool:
+        """Return whether a chrome widget should appear for the current Focus Mode."""
+        return bool(preferred) and not self._focus_mode
 

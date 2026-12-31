@@ -333,7 +333,7 @@ def build_disk_mesh(
             )
         )
     for i in range(count):
-        indices.extend((hub, ring[i], ring[(i + 1) % count]))
+        indices.extend((hub, ring[(i + 1) % count], ring[i]))
     return MeshBuffers(tuple(positions), tuple(normals), tuple(indices))
 
 
