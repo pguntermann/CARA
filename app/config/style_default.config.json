@@ -1107,18 +1107,14 @@
                 0,
                 200,
                 100
-              ],
-              "background_radius": 8,
-              "size": 24
+              ]
             },
             "numbered_markers_3": {
               "background_color": [
                 255,
                 150,
                 0
-              ],
-              "background_radius": 8,
-              "size": 24
+              ]
             }
           },
           "evaluation_bar": {
@@ -2524,48 +2520,6 @@
             "encyclopedia_button_size": 18,
             "encyclopedia_icon_size": 14,
             "name_icon_spacing": 4
-          },
-          "analysis_coverage": {
-            "banner_background_color": {
-              "$ref": "$_COLOR_BACKGROUND_3"
-            },
-            "banner_border_color": {
-              "$ref": "$_COLOR_BUTTON_BORDER"
-            },
-            "banner_text_color": {
-              "$ref": "$_COLOR_TEXT_SECONDARY"
-            },
-            "banner_font_size": {
-              "$ref": "$_FONT_SIZE_BASE_SMALL"
-            },
-            "banner_margins": [
-              10,
-              8,
-              10,
-              8
-            ],
-            "banner_spacing": 5,
-            "indicator_size": [
-              12,
-              12
-            ],
-            "colors": {
-              "good_coverage": [
-                100,
-                200,
-                100
-              ],
-              "moderate_coverage": [
-                255,
-                200,
-                100
-              ],
-              "low_coverage": [
-                255,
-                150,
-                150
-              ]
-            }
           },
           "accuracy_distribution": {
             "height": 200,
