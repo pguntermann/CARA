@@ -30,6 +30,7 @@ from app.controllers.notes_controller import NotesController
 from app.services.version_check_service import VersionCheckService
 from app.controllers.debug_controller import DebugController
 from app.controllers.menu_options_sync_controller import MenuOptionsSyncController
+from app.controllers.user_settings_controller import UserSettingsController
 
 
 class AppController:
@@ -192,6 +193,9 @@ class AppController:
             config,
             self.user_settings_service.get_model(),
         )
+
+        # Apply and collect main-window user settings.
+        self.user_settings_controller = UserSettingsController(config)
         
         # Connect evaluation to board position changes
         self._connect_evaluation_to_board()
@@ -228,6 +232,7 @@ class AppController:
             "search_controller",
             "debug_controller",
             "menu_options_sync_controller",
+            "user_settings_controller",
         ):
             obj = getattr(self, attr, None)
             if obj is not None and hasattr(obj, "set_config"):
@@ -1004,6 +1009,14 @@ class AppController:
             The MenuOptionsSyncController instance.
         """
         return self.menu_options_sync_controller
+
+    def get_user_settings_controller(self) -> UserSettingsController:
+        """Get the user settings apply/collect controller.
+
+        Returns:
+            The UserSettingsController instance.
+        """
+        return self.user_settings_controller
     
     def set_moves_list_model(self, moves_list_model) -> None:
         """Set the moves list model for game analysis controller.

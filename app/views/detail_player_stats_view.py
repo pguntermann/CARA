@@ -160,6 +160,7 @@ class DetailPlayerStatsView(QWidget):
         self._on_open_misses_in_search_results: Optional[Callable[[], None]] = None
         self._on_open_blunders_in_search_results: Optional[Callable[[], None]] = None
         self._on_open_pressure_blunders_in_search_results: Optional[Callable[[], None]] = None
+        self._on_open_games_in_search_results: Optional[Callable[[List[Tuple[Any, str]]], None]] = None
 
         self.current_stats: Optional["AggregatedPlayerStats"] = None
         self.current_patterns: List["ErrorPattern"] = []
@@ -4610,27 +4611,13 @@ class DetailPlayerStatsView(QWidget):
         self._open_games_in_search_results_tab(games_with_sources)
 
     def _open_games_in_search_results_tab(self, games_with_sources: List[Tuple[Any, str]]) -> None:
-        """Open a Search Results tab with the given (GameData, source_name) list. Used by opening tree and endgame tree."""
-        if not games_with_sources or not self._database_panel:
+        """Ask the wired callback to open a Search Results tab for these games."""
+        if not games_with_sources:
             return
-        main_window = self._database_panel.parent()
-        while main_window is not None and not hasattr(main_window, "controller"):
-            main_window = main_window.parent()
-        if not main_window or not hasattr(main_window, "controller"):
+        callback = self._on_open_games_in_search_results
+        if callback is None:
             return
-        app_controller = main_window.controller
-        if not hasattr(app_controller, "get_search_controller"):
-            return
-        search_controller = app_controller.get_search_controller()
-        if not search_controller:
-            return
-        search_results_model = search_controller.create_search_results_model(games_with_sources)
-        if not hasattr(self._database_panel, "add_search_results_tab"):
-            return
-        tab_index = self._database_panel.add_search_results_tab(search_results_model)
-        tab_widget = getattr(self._database_panel, "tab_widget", None)
-        if tab_widget is not None and hasattr(tab_widget, "setCurrentIndex"):
-            tab_widget.setCurrentIndex(tab_index)
+        callback(games_with_sources)
 
     def _on_opening_tree_item_double_clicked(self, item) -> None:
         """Open games corresponding to the double-clicked opening tree node in a Search Results tab."""

@@ -38,6 +38,25 @@ def _normalize_pgn_comment_text(text: str) -> str:
     return " ".join((text or "").replace("\r\n", " ").replace("\n", " ").split())
 
 
+STANDARD_STARTING_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+
+def starting_fen_from_pgn(pgn: Optional[str]) -> str:
+    """Return the starting FEN from PGN headers, or the standard start position.
+
+    Uses header-only parsing so material widgets can initialize without reading movetext.
+    """
+    if not pgn:
+        return STANDARD_STARTING_FEN
+    try:
+        headers = chess.pgn.read_headers(io.StringIO(pgn))
+    except Exception:
+        return STANDARD_STARTING_FEN
+    if headers and headers.get("SetUp") == "1" and headers.get("FEN"):
+        return str(headers.get("FEN"))
+    return STANDARD_STARTING_FEN
+
+
 _NON_STANDARD_INLINE_TAG_RE = re.compile(r"\[%[^\]]+\]")
 _VARIATION_ARROW_IN_COMMENT_RE = re.compile(r"\(\s*->\s*[^)]+\)")
 # Machine clock tags. ``\b`` keeps names such as ``[%clock]`` out of the match.
