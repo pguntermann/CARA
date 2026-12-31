@@ -9,14 +9,20 @@ import chess
 from app.config.config_loader import ConfigLoader
 from app.services.chessboard_3d_scene import (
     board_3d_config,
+    build_board_top_mesh,
     camera_from_config,
     coordinate_labels,
     interpolate_point,
+    iter_drawn_pieces,
     piece_model_filename,
+    piece_model_matrix,
     piece_yaw_degrees,
+    planar_shadow_matrix,
+    shadows_from_config,
     square_center,
     square_center_for_square,
     square_centers,
+    transform_point,
 )
 
 
@@ -113,3 +119,77 @@ class TestChessBoard3DScene(unittest.TestCase):
         )
         self.assertAlmostEqual(flipped_a.center[0], 3.5)
         self.assertLess(flipped_a.center[2], -4.0)
+
+    def test_planar_shadow_drops_a_point_onto_the_board(self) -> None:
+        matrix = planar_shadow_matrix((0.0, -1.0, 0.0), 0.003)
+        self.assertIsNotNone(matrix)
+        shadowed = transform_point(matrix, (1.5, 2.0, -0.5))
+        self.assertAlmostEqual(shadowed[0], 1.5)
+        self.assertAlmostEqual(shadowed[1], 0.003)
+        self.assertAlmostEqual(shadowed[2], -0.5)
+
+    def test_planar_shadow_follows_the_light_direction(self) -> None:
+        matrix = planar_shadow_matrix((1.0, -1.0, 0.0), 0.0)
+        self.assertIsNotNone(matrix)
+        shadowed = transform_point(matrix, (0.0, 2.0, 0.0))
+        self.assertAlmostEqual(shadowed[0], 2.0)
+        self.assertAlmostEqual(shadowed[1], 0.0)
+        self.assertAlmostEqual(shadowed[2], 0.0)
+
+    def test_planar_shadow_is_skipped_when_light_is_parallel_to_the_board(self) -> None:
+        self.assertIsNone(planar_shadow_matrix((1.0, 0.0, 0.0), 0.0))
+
+    def test_board_top_mesh_covers_the_frame_and_stays_above_the_squares(self) -> None:
+        mesh = build_board_top_mesh(1.0, 0.28, 0.003)
+        xs = mesh.positions[0::3]
+        ys = mesh.positions[1::3]
+        zs = mesh.positions[2::3]
+        self.assertEqual(len(xs), 4)
+        self.assertAlmostEqual(min(xs), -4.28)
+        self.assertAlmostEqual(max(xs), 4.28)
+        self.assertAlmostEqual(min(zs), -4.28)
+        self.assertAlmostEqual(max(zs), 4.28)
+        self.assertTrue(all(abs(y - 0.003) < 1e-9 for y in ys))
+        self.assertTrue(all(n == 1.0 for n in mesh.normals[1::3]))
+
+    def test_shadows_from_config_reads_style_values(self) -> None:
+        config = ConfigLoader().load()
+        shadows = shadows_from_config(board_3d_config(config))
+        self.assertTrue(shadows.enabled)
+        self.assertEqual(shadows.color, (0.0, 0.0, 0.0))
+        self.assertGreater(shadows.opacity, 0.0)
+        self.assertLessEqual(shadows.opacity, 1.0)
+        self.assertGreater(shadows.lift, 0.0)
+
+    def test_drawn_pieces_slide_instead_of_staying_on_the_destination(self) -> None:
+        board = chess.Board()
+        board.push(chess.Move.from_uci("e2e4"))
+        pawn = chess.Piece(chess.PAWN, chess.WHITE)
+        drawn = list(
+            iter_drawn_pieces(
+                board,
+                [(pawn, chess.E2, chess.E4)],
+                0.5,
+                1.0,
+                flipped=False,
+            )
+        )
+        squares = [
+            (piece.piece_type, piece.color, position)
+            for piece, position in drawn
+            if piece.piece_type == chess.PAWN and piece.color == chess.WHITE
+        ]
+        e_pawns = [item for item in squares if abs(item[2][0] - 0.5) < 1e-9]
+        self.assertEqual(len(e_pawns), 1)
+        start = square_center_for_square(chess.E2, 1.0, flipped=False)
+        end = square_center_for_square(chess.E4, 1.0, flipped=False)
+        mid = interpolate_point(start, end, 0.5)
+        self.assertAlmostEqual(e_pawns[0][2][0], mid[0])
+        self.assertAlmostEqual(e_pawns[0][2][2], mid[2])
+
+    def test_piece_model_matrix_places_and_scales_a_piece(self) -> None:
+        matrix = piece_model_matrix(1.5, 0.0, -2.0, 0.0, 2.0)
+        placed = transform_point(matrix, (0.5, 0.25, 0.0))
+        self.assertAlmostEqual(placed[0], 2.5)
+        self.assertAlmostEqual(placed[1], 0.5)
+        self.assertAlmostEqual(placed[2], -2.0)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import chess
 
@@ -61,6 +61,16 @@ class MeshBuffers:
 
 
 @dataclass(frozen=True)
+class ShadowSettings:
+    """Projected piece-shadow settings from the 3D board config."""
+
+    enabled: bool
+    color: Rgb
+    opacity: float
+    lift: float
+
+
+@dataclass(frozen=True)
 class BoardSquare:
     file_index: int
     rank_index: int
@@ -96,6 +106,16 @@ def board_3d_config(config: Dict[str, Any]) -> Dict[str, Any]:
 def rgb_from_config(value: Any, fallback: Sequence[int]) -> Rgb:
     src = value if isinstance(value, (list, tuple)) and len(value) >= 3 else fallback
     return (float(src[0]) / 255.0, float(src[1]) / 255.0, float(src[2]) / 255.0)
+
+
+def shadows_from_config(cfg: Dict[str, Any]) -> ShadowSettings:
+    shadows = cfg.get("shadows", {}) if isinstance(cfg.get("shadows"), dict) else {}
+    return ShadowSettings(
+        enabled=bool(shadows["enabled"]),
+        color=rgb_from_config(shadows["color"], shadows["color"]),
+        opacity=max(0.0, min(1.0, float(shadows["opacity"]))),
+        lift=float(shadows["lift"]),
+    )
 
 
 def camera_from_config(cfg: Dict[str, Any]) -> OrbitCamera:
@@ -275,6 +295,26 @@ def build_coordinate_mesh(labels: Sequence[CoordinateLabel], size: float) -> Tup
     return MeshBuffers(tuple(positions), tuple(normals), tuple(indices)), tuple(uvs)
 
 
+def build_board_top_mesh(square_size: float, frame_width: float, lift: float) -> MeshBuffers:
+    """Upward-facing rectangle covering the squares and the frame top."""
+    extent = 4.0 * float(square_size) + float(frame_width)
+    y = float(lift)
+    corners = (
+        (-extent, y, -extent),
+        (extent, y, -extent),
+        (extent, y, extent),
+        (-extent, y, extent),
+    )
+    positions: List[float] = []
+    normals: List[float] = []
+    for corner in corners:
+        positions.extend(corner)
+        normals.extend((0.0, 1.0, 0.0))
+    # Clockwise from above matches the board squares, so back-face culling keeps
+    # the receiver visible from the default camera and hides it from below.
+    return MeshBuffers(tuple(positions), tuple(normals), (0, 2, 1, 0, 3, 2))
+
+
 def build_frame_mesh(square_size: float, thickness: float, frame_width: float) -> MeshBuffers:
     """Simple rectangular frame around the 8x8 board."""
     inner = 4.0 * square_size
@@ -366,6 +406,31 @@ def iter_board_pieces(board: chess.Board) -> Iterable[Tuple[chess.Piece, int, in
         yield piece, chess.square_file(square), chess.square_rank(square)
 
 
+def iter_drawn_pieces(
+    board: chess.Board,
+    animating_pieces: Sequence[Tuple[chess.Piece, int, int]],
+    progress: float,
+    square_size: float,
+    flipped: bool,
+) -> Iterable[Tuple[chess.Piece, Tuple[float, float, float]]]:
+    """Yield each visible piece and its world-space board position.
+
+    Pieces sliding onto a square are omitted from the static board and then
+    yielded at the interpolated slide position.
+    """
+    hidden_squares = {to_square for _piece, _from_square, to_square in animating_pieces}
+    for piece, file_index, rank in iter_board_pieces(board):
+        if chess.square(file_index, rank) in hidden_squares:
+            continue
+        yield piece, square_center(file_index, rank, square_size, flipped)
+    if not animating_pieces:
+        return
+    for piece, from_square, to_square in animating_pieces:
+        start = square_center_for_square(from_square, square_size, flipped)
+        end = square_center_for_square(to_square, square_size, flipped)
+        yield piece, interpolate_point(start, end, progress)
+
+
 def look_at_matrix(
     eye: Sequence[float],
     target: Sequence[float] = (0.0, 0.0, 0.0),
@@ -435,6 +500,62 @@ def rotation_y_matrix(degrees: float) -> List[float]:
         s, 0.0, c, 0.0,
         0.0, 0.0, 0.0, 1.0,
     ]
+
+
+def piece_model_matrix(
+    cx: float,
+    cy: float,
+    cz: float,
+    yaw_degrees: float,
+    scale: float,
+) -> List[float]:
+    """Return the column-major model matrix for a piece on the board."""
+    return multiply_matrices(
+        translation_matrix(cx, cy, cz),
+        multiply_matrices(rotation_y_matrix(yaw_degrees), scale_matrix(scale)),
+    )
+
+
+def planar_shadow_matrix(
+    light_direction: Sequence[float],
+    plane_y: float,
+) -> Optional[List[float]]:
+    """Return a column-major matrix that projects points onto y=plane_y along the light.
+
+    ``light_direction`` is the direction the light travels. Returns None when the
+    light is parallel to the board and cannot cast a planar shadow.
+    """
+    dx = float(light_direction[0])
+    dy = float(light_direction[1])
+    dz = float(light_direction[2])
+    length = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+    dx, dy, dz = dx / length, dy / length, dz / length
+    if abs(dy) < 1e-5:
+        return None
+    sx = dx / dy
+    sz = dz / dy
+    plane = float(plane_y)
+    return [
+        1.0, 0.0, 0.0, 0.0,
+        -sx, 0.0, -sz, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        sx * plane, plane, sz * plane, 1.0,
+    ]
+
+
+def transform_point(
+    matrix: Sequence[float],
+    point: Sequence[float],
+) -> Tuple[float, float, float]:
+    """Apply a column-major 4x4 matrix to a 3D point."""
+    x, y, z = float(point[0]), float(point[1]), float(point[2])
+    ox = matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12]
+    oy = matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13]
+    oz = matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14]
+    ow = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15]
+    if abs(ow) > 1e-8 and abs(ow - 1.0) > 1e-8:
+        ox, oy, oz = ox / ow, oy / ow, oz / ow
+    return (ox, oy, oz)
 
 
 def multiply_matrices(a: Sequence[float], b: Sequence[float]) -> List[float]:

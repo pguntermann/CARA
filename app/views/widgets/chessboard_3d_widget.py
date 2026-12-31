@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import array
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import chess
-from PyQt6.QtCore import Qt, QPoint
+from PyQt6 import sip
+from PyQt6.QtCore import Qt, QEvent, QPoint
 from PyQt6.QtGui import (
     QColor,
     QContextMenuEvent,
@@ -22,6 +23,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtOpenGL import (
     QOpenGLBuffer,
+    QOpenGLFramebufferObject,
     QOpenGLFunctions_2_0,
     QOpenGLShader,
     QOpenGLShaderProgram,
@@ -34,23 +36,23 @@ from app.services.chessboard_3d_scene import (
     MeshBuffers,
     OrbitCamera,
     board_3d_config,
+    build_board_top_mesh,
     build_coordinate_mesh,
     build_frame_mesh,
     build_square_mesh,
     camera_from_config,
     coordinate_labels,
-    interpolate_point,
-    iter_board_pieces,
+    iter_drawn_pieces,
     look_at_matrix,
     multiply_matrices,
     perspective_matrix,
     piece_model_filename,
+    piece_model_matrix,
     piece_yaw_degrees,
+    planar_shadow_matrix,
     rgb_from_config,
-    rotation_y_matrix,
-    scale_matrix,
+    shadows_from_config,
     square_center,
-    square_center_for_square,
     translation_matrix,
 )
 from app.services.glb_mesh_loader import GlbMesh, load_glb_mesh
@@ -70,8 +72,22 @@ _GL_LEQUAL = 0x0203
 _GL_BLEND = 0x0BE2
 _GL_SRC_ALPHA = 0x0302
 _GL_ONE_MINUS_SRC_ALPHA = 0x0303
+_GL_TEXTURE_2D = 0x0DE1
+_GL_CULL_FACE = 0x0B44
 _COORDINATE_GLYPHS = "abcdefgh12345678"
 _VERTEX_STRIDE_FLOATS = 12
+# Keep wrappers alive if their GL context is already gone. Destroying them later
+# from Python GC crashes in QOpenGLTexture::~QOpenGLTexture().
+_ORPHANED_GL_OBJECTS: list[Any] = []
+
+
+def _gl_context_ptr(context: Optional[QOpenGLContext]) -> Optional[int]:
+    if context is None:
+        return None
+    try:
+        return int(sip.unwrapinstance(context))
+    except Exception:
+        return id(context)
 
 _VERTEX_SHADER = """
 #version 120
@@ -123,6 +139,9 @@ uniform int u_use_norm;
 uniform int u_use_alpha;
 uniform int u_unlit;
 uniform float u_alpha_cutoff;
+uniform float u_opacity;
+uniform int u_screen_uv;
+uniform vec2 u_viewport;
 void main() {
     vec3 n = normalize(v_n);
     if (u_use_norm == 1) {
@@ -147,7 +166,11 @@ void main() {
     vec3 base = u_color;
     float alpha = 1.0;
     if (u_use_tex == 1) {
-        vec4 tex = texture2D(u_tex, v_uv);
+        vec2 uv = v_uv;
+        if (u_screen_uv == 1) {
+            uv = gl_FragCoord.xy / u_viewport;
+        }
+        vec4 tex = texture2D(u_tex, uv);
         if (u_use_alpha == 1 && tex.a < u_alpha_cutoff) {
             discard;
         }
@@ -155,10 +178,10 @@ void main() {
         alpha = tex.a;
     }
     if (u_unlit == 1) {
-        gl_FragColor = vec4(base * u_color, alpha);
+        gl_FragColor = vec4(base * u_color, alpha * u_opacity);
         return;
     }
-    gl_FragColor = vec4(clamp(base * shade + vec3(spec + rim), 0.0, 1.0), 1.0);
+    gl_FragColor = vec4(clamp(base * shade + vec3(spec + rim), 0.0, 1.0), u_opacity);
 }
 """
 
@@ -188,6 +211,8 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._coordinate_texture: Optional[QOpenGLTexture] = None
         self._fallback_color_texture: Optional[QOpenGLTexture] = None
         self._fallback_normal_texture: Optional[QOpenGLTexture] = None
+        self._shadow_fbo: Optional[QOpenGLFramebufferObject] = None
+        self._shadow_receiver: Optional[_GpuMesh] = None
         self._show_coordinates = True
         self._piece_meshes: Dict[str, _GpuMesh] = {}
         self._animating_pieces: List[Tuple[chess.Piece, int, int]] = []
@@ -216,6 +241,7 @@ class ChessBoard3DWidget(QOpenGLWidget):
             fmt.setSamples(samples)
             self.setFormat(fmt)
         self._camera = camera_from_config(self._cfg)
+        self._shadows = shadows_from_config(self._cfg)
         if self._ready:
             self.makeCurrent()
             self._rebuild_static_meshes()
@@ -296,6 +322,21 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._rebuild_static_meshes()
         self._load_piece_meshes()
         self._ready = True
+
+    def event(self, event: QEvent) -> bool:
+        # PyQt can deliver context destruction after this widget is already gone.
+        # DeferredDelete still has a live context, so GL resources can be released.
+        if event.type() == QEvent.Type.DeferredDelete:
+            self.release_gl()
+        return super().event(event)
+
+    def closeEvent(self, event) -> None:
+        self.release_gl()
+        super().closeEvent(event)
+
+    def release_gl(self) -> None:
+        """Release GPU resources while this widget's context can still be made current."""
+        self._cleanup_gl()
 
     def resizeGL(self, w: int, h: int) -> None:
         if self._gl is not None:
@@ -380,57 +421,28 @@ class ChessBoard3DWidget(QOpenGLWidget):
 
         pieces_cfg = self._cfg["pieces"]
         scale = float(pieces_cfg["scale"])
-        yaw_white = float(pieces_cfg["knight_yaw_white_degrees"])
-        yaw_black = float(pieces_cfg["knight_yaw_black_degrees"])
-        face_left = bool(pieces_cfg["knights_face_left"])
-        straight_white = float(pieces_cfg["knight_straight_yaw_white_degrees"])
-        straight_black = float(pieces_cfg["knight_straight_yaw_black_degrees"])
         white_fallback = rgb_from_config(pieces_cfg["white_color"], pieces_cfg["white_color"])
         black_fallback = rgb_from_config(pieces_cfg["black_color"], pieces_cfg["black_color"])
-        hidden_squares = {to_square for _piece, _from_square, to_square in self._animating_pieces}
 
-        def _draw_piece(piece: chess.Piece, cx: float, cy: float, cz: float) -> None:
+        # Draw projected shadows onto the board first. Depth testing against the
+        # squares rejects most of the flattened mesh, which leaves only crescents.
+        self._draw_piece_shadows(view_proj, square_size, scale)
+
+        for piece, (cx, cy, cz) in self._drawn_pieces(square_size):
             mesh = self._piece_meshes.get(piece_model_filename(piece))
             if mesh is None:
-                return
-            yaw = piece_yaw_degrees(
-                piece,
-                self._flipped,
-                yaw_white,
-                yaw_black,
-                face_left,
-                straight_white,
-                straight_black,
-            )
-            model = multiply_matrices(
-                translation_matrix(cx, cy, cz),
-                multiply_matrices(rotation_y_matrix(yaw), scale_matrix(scale)),
-            )
+                continue
             color = white_fallback if piece.color == chess.WHITE else black_fallback
             self._draw_mesh(
                 mesh,
                 view_proj,
-                model,
+                self._piece_model(piece, cx, cy, cz, scale),
                 color,
                 mesh.texture,
                 mesh.normal_texture,
                 self._piece_specular,
                 self._piece_rim,
             )
-
-        for piece, file_index, rank in iter_board_pieces(self._board):
-            if chess.square(file_index, rank) in hidden_squares:
-                continue
-            cx, cy, cz = square_center(file_index, rank, square_size, self._flipped)
-            _draw_piece(piece, cx, cy, cz)
-
-        if self._animating_pieces:
-            progress = self._move_anim_progress
-            for piece, from_square, to_square in self._animating_pieces:
-                start = square_center_for_square(from_square, square_size, self._flipped)
-                end = square_center_for_square(to_square, square_size, self._flipped)
-                cx, cy, cz = interpolate_point(start, end, progress)
-                _draw_piece(piece, cx, cy, cz)
         if (
             self._show_coordinates
             and self._coordinate_mesh is not None
@@ -456,6 +468,298 @@ class ChessBoard3DWidget(QOpenGLWidget):
             self._gl.glDisable(_GL_BLEND)
         self._program.release()
         self._bind_fallback_textures()
+
+    def _cleanup_gl(self) -> None:
+        """Destroy GL textures and buffers while the context is still current."""
+        if (
+            not self._ready
+            and not self._piece_meshes
+            and self._coordinate_texture is None
+            and self._fallback_color_texture is None
+            and self._fallback_normal_texture is None
+            and self._shadow_fbo is None
+        ):
+            return
+        context = self.context()
+        if context is None:
+            self._orphan_gl_resources()
+            return
+        made_current = False
+        if _gl_context_ptr(QOpenGLContext.currentContext()) != _gl_context_ptr(context):
+            self.makeCurrent()
+            made_current = True
+        # Theme rebuilds create a new GL context. Destroying against that foreign
+        # context leaves the old textures alive until Python GC, which then crashes.
+        if _gl_context_ptr(QOpenGLContext.currentContext()) != _gl_context_ptr(context):
+            self._orphan_gl_resources()
+            return
+        try:
+            self._destroy_gl_resources()
+        finally:
+            self._ready = False
+            self._gl = None
+            self._program = None
+            if made_current:
+                self.doneCurrent()
+
+    def _orphan_gl_resources(self) -> None:
+        """Keep undestroyable GL wrappers alive so GC cannot run their destructors."""
+        held: list[Any] = []
+        for mesh in list(self._piece_meshes.values()) + [
+            self._square_mesh,
+            self._frame_mesh,
+            self._coordinate_mesh,
+            self._shadow_receiver,
+        ]:
+            if mesh is None:
+                continue
+            held.extend(
+                obj
+                for obj in (mesh.texture, mesh.normal_texture, mesh.vbo, mesh.ibo)
+                if obj is not None
+            )
+            mesh.texture = None
+            mesh.normal_texture = None
+        held.extend(
+            obj
+            for obj in (
+                self._coordinate_texture,
+                self._fallback_color_texture,
+                self._fallback_normal_texture,
+                self._shadow_fbo,
+            )
+            if obj is not None
+        )
+        _ORPHANED_GL_OBJECTS.extend(held)
+        self._piece_meshes = {}
+        self._square_mesh = None
+        self._frame_mesh = None
+        self._coordinate_mesh = None
+        self._shadow_receiver = None
+        self._coordinate_texture = None
+        self._fallback_color_texture = None
+        self._fallback_normal_texture = None
+        self._shadow_fbo = None
+        self._ready = False
+        self._gl = None
+        self._program = None
+
+    def _delete_gl_wrapper(self, obj: Any) -> None:
+        if obj is None:
+            return
+        try:
+            if sip.isdeleted(obj):
+                return
+        except Exception:
+            pass
+        sip.delete(obj)
+
+    def _destroy_texture(self, texture: Optional[QOpenGLTexture]) -> None:
+        if texture is None:
+            return
+        texture.destroy()
+        # Drop the Python wrapper now. Otherwise GC can run ~QOpenGLTexture after
+        # the owning context is already gone.
+        self._delete_gl_wrapper(texture)
+
+    def _destroy_buffer(self, buffer: QOpenGLBuffer) -> None:
+        if buffer.isCreated():
+            buffer.destroy()
+        self._delete_gl_wrapper(buffer)
+
+    def _destroy_mesh(self, mesh: Optional[_GpuMesh]) -> None:
+        if mesh is None:
+            return
+        self._destroy_texture(mesh.texture)
+        self._destroy_texture(mesh.normal_texture)
+        mesh.texture = None
+        mesh.normal_texture = None
+        self._destroy_buffer(mesh.vbo)
+        self._destroy_buffer(mesh.ibo)
+
+    def _destroy_gl_resources(self) -> None:
+        for mesh in self._piece_meshes.values():
+            self._destroy_mesh(mesh)
+        self._piece_meshes = {}
+        self._destroy_mesh(self._square_mesh)
+        self._destroy_mesh(self._frame_mesh)
+        self._destroy_mesh(self._coordinate_mesh)
+        self._destroy_mesh(self._shadow_receiver)
+        self._square_mesh = None
+        self._frame_mesh = None
+        self._coordinate_mesh = None
+        self._shadow_receiver = None
+        self._destroy_texture(self._coordinate_texture)
+        self._destroy_texture(self._fallback_color_texture)
+        self._destroy_texture(self._fallback_normal_texture)
+        self._coordinate_texture = None
+        self._fallback_color_texture = None
+        self._fallback_normal_texture = None
+        self._delete_gl_wrapper(self._shadow_fbo)
+        self._shadow_fbo = None
+
+    def _drawn_pieces(
+        self, square_size: float
+    ) -> Iterable[Tuple[chess.Piece, Tuple[float, float, float]]]:
+        return iter_drawn_pieces(
+            self._board,
+            self._animating_pieces,
+            self._move_anim_progress,
+            square_size,
+            self._flipped,
+        )
+
+    def _piece_model(
+        self,
+        piece: chess.Piece,
+        cx: float,
+        cy: float,
+        cz: float,
+        scale: float,
+    ) -> List[float]:
+        pieces_cfg = self._cfg["pieces"]
+        yaw = piece_yaw_degrees(
+            piece,
+            self._flipped,
+            float(pieces_cfg["knight_yaw_white_degrees"]),
+            float(pieces_cfg["knight_yaw_black_degrees"]),
+            bool(pieces_cfg["knights_face_left"]),
+            float(pieces_cfg["knight_straight_yaw_white_degrees"]),
+            float(pieces_cfg["knight_straight_yaw_black_degrees"]),
+        )
+        return piece_model_matrix(cx, cy, cz, yaw, scale)
+
+    def _draw_piece_shadows(
+        self,
+        view_proj: List[float],
+        square_size: float,
+        scale: float,
+    ) -> None:
+        """Project each piece onto the board along the key light."""
+        if self._gl is None or self._program is None:
+            return
+        shadows = self._shadows
+        if not shadows.enabled:
+            return
+        light_dir = self._cfg["light"]["direction"]
+        shadow_matrix = planar_shadow_matrix(light_dir, shadows.lift)
+        if shadow_matrix is None:
+            return
+        if shadows.opacity <= 0.0:
+            return
+
+        if not self._ensure_shadow_fbo() or self._shadow_receiver is None or self._shadow_fbo is None:
+            return
+
+        mask_width = self._shadow_fbo.width()
+        mask_height = self._shadow_fbo.height()
+        self._shadow_fbo.bind()
+        self._gl.glViewport(0, 0, mask_width, mask_height)
+        self._gl.glClearColor(0.0, 0.0, 0.0, 0.0)
+        self._gl.glClear(_GL_COLOR_BUFFER_BIT)
+        self._gl.glDisable(_GL_DEPTH_TEST)
+        self._gl.glDisable(_GL_BLEND)
+        self._gl.glDepthMask(False)
+
+        for piece, (cx, cy, cz) in self._drawn_pieces(square_size):
+            mesh = self._piece_meshes.get(piece_model_filename(piece))
+            if mesh is None:
+                continue
+            self._draw_mesh(
+                mesh,
+                view_proj,
+                multiply_matrices(shadow_matrix, self._piece_model(piece, cx, cy, cz, scale)),
+                (1.0, 1.0, 1.0),
+                None,
+                None,
+                0.0,
+                0.0,
+                unlit=True,
+                opacity=1.0,
+            )
+
+        # makeCurrent() rebinds this widget's framebuffer after the shadow mask.
+        self.makeCurrent()
+        widget_width, widget_height = self._framebuffer_size()
+        self._gl.glViewport(0, 0, widget_width, widget_height)
+        bg = rgb_from_config(self._cfg["background_color"], self._cfg["background_color"])
+        self._gl.glClearColor(bg[0], bg[1], bg[2], 1.0)
+        self._gl.glEnable(_GL_BLEND)
+        self._gl.glBlendFunc(_GL_SRC_ALPHA, _GL_ONE_MINUS_SRC_ALPHA)
+        self._gl.glEnable(_GL_CULL_FACE)
+        self._draw_shadow_mask(view_proj, shadows.color, shadows.opacity)
+        self._gl.glDisable(_GL_CULL_FACE)
+        self._gl.glDisable(_GL_BLEND)
+        self._gl.glDepthMask(True)
+        self._gl.glEnable(_GL_DEPTH_TEST)
+        self._bind_fallback_textures()
+
+    def _framebuffer_size(self) -> Tuple[int, int]:
+        dpr = float(self.devicePixelRatio())
+        return max(1, int(round(self.width() * dpr))), max(1, int(round(self.height() * dpr)))
+
+    def _ensure_shadow_fbo(self) -> bool:
+        width, height = self._framebuffer_size()
+        if (
+            self._shadow_fbo is not None
+            and self._shadow_fbo.isValid()
+            and self._shadow_fbo.width() == width
+            and self._shadow_fbo.height() == height
+        ):
+            return True
+        self._shadow_fbo = QOpenGLFramebufferObject(width, height)
+        if not self._shadow_fbo.isValid():
+            self._log("3D board: failed to create shadow mask")
+            self._shadow_fbo = None
+            return False
+        return True
+
+    def _rebuild_shadow_receiver(self) -> None:
+        geometry = self._cfg["geometry"]
+        frame_cfg = self._cfg["frame"]
+        mesh = build_board_top_mesh(
+            float(geometry["square_size"]),
+            float(frame_cfg["width"]),
+            self._shadows.lift,
+        )
+        self._shadow_receiver = self._upload_mesh(mesh)
+
+    def _draw_shadow_mask(
+        self,
+        view_proj: List[float],
+        color: Tuple[float, float, float],
+        opacity: float,
+    ) -> None:
+        if (
+            self._program is None
+            or self._gl is None
+            or self._shadow_receiver is None
+            or self._shadow_fbo is None
+        ):
+            return
+        identity = _identity()
+        self._program.setUniformValue("u_mvp", _qt_matrix(view_proj))
+        self._program.setUniformValue("u_model", _qt_matrix(identity))
+        self._program.setUniformValue("u_color", float(color[0]), float(color[1]), float(color[2]))
+        self._program.setUniformValue("u_specular", 0.0)
+        self._program.setUniformValue("u_rim", 0.0)
+        self._program.setUniformValue("u_use_tex", 1)
+        self._program.setUniformValue("u_use_norm", 0)
+        self._program.setUniformValue("u_use_alpha", 1)
+        self._program.setUniformValue("u_unlit", 1)
+        self._program.setUniformValue("u_screen_uv", 1)
+        widget_width, widget_height = self._framebuffer_size()
+        self._program.setUniformValue("u_viewport", float(widget_width), float(widget_height))
+        self._program.setUniformValue("u_alpha_cutoff", 0.1)
+        self._program.setUniformValue("u_opacity", float(opacity))
+        self._gl.glActiveTexture(_GL_TEXTURE0)
+        self._gl.glBindTexture(_GL_TEXTURE_2D, int(self._shadow_fbo.texture()))
+        self._program.setUniformValue("u_tex", 0)
+        if self._fallback_normal_texture is not None:
+            self._gl.glActiveTexture(_GL_TEXTURE1)
+            self._fallback_normal_texture.bind()
+            self._program.setUniformValue("u_norm", 1)
+        self._draw_bound_mesh(self._shadow_receiver)
 
     def _restore_scene_gl_state(self) -> None:
         if self._gl is None:
@@ -515,6 +819,14 @@ class ChessBoard3DWidget(QOpenGLWidget):
         QApplication.sendEvent(parent, mapped)
 
     def _rebuild_static_meshes(self) -> None:
+        self._destroy_mesh(self._square_mesh)
+        self._destroy_mesh(self._frame_mesh)
+        self._destroy_mesh(self._coordinate_mesh)
+        self._destroy_mesh(self._shadow_receiver)
+        self._square_mesh = None
+        self._frame_mesh = None
+        self._coordinate_mesh = None
+        self._shadow_receiver = None
         geometry = self._cfg["geometry"]
         frame_cfg = self._cfg["frame"]
         square_size = float(geometry["square_size"])
@@ -523,6 +835,7 @@ class ChessBoard3DWidget(QOpenGLWidget):
         frame_thickness = float(frame_cfg["thickness"])
         self._square_mesh = self._upload_mesh(build_square_mesh(square_size, thickness))
         self._frame_mesh = self._upload_mesh(build_frame_mesh(square_size, frame_thickness, frame_width))
+        self._rebuild_shadow_receiver()
         self._rebuild_coordinate_atlas()
         self._rebuild_coordinate_mesh()
 
@@ -561,8 +874,7 @@ class ChessBoard3DWidget(QOpenGLWidget):
                 glyph,
             )
         painter.end()
-        if self._coordinate_texture is not None:
-            self._coordinate_texture.destroy()
+        self._destroy_texture(self._coordinate_texture)
         self._coordinate_texture = QOpenGLTexture(
             image, QOpenGLTexture.MipMapGeneration.DontGenerateMipMaps
         )
@@ -571,6 +883,8 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._coordinate_texture.setWrapMode(QOpenGLTexture.WrapMode.ClampToEdge)
 
     def _rebuild_coordinate_mesh(self) -> None:
+        self._destroy_mesh(self._coordinate_mesh)
+        self._coordinate_mesh = None
         geometry = self._cfg["geometry"]
         frame_cfg = self._cfg["frame"]
         coords = self._cfg["coordinates"]
@@ -584,6 +898,8 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._coordinate_mesh = self._upload_mesh(mesh, uvs)
 
     def _load_piece_meshes(self) -> None:
+        for mesh in self._piece_meshes.values():
+            self._destroy_mesh(mesh)
         self._piece_meshes = {}
         pieces_cfg = self._cfg["pieces"]
         rel = str(pieces_cfg["path"])
@@ -673,10 +989,8 @@ class ChessBoard3DWidget(QOpenGLWidget):
 
     def _create_fallback_textures(self) -> None:
         """Keep both shader samplers complete even when a mesh has no texture."""
-        if self._fallback_color_texture is not None:
-            self._fallback_color_texture.destroy()
-        if self._fallback_normal_texture is not None:
-            self._fallback_normal_texture.destroy()
+        self._destroy_texture(self._fallback_color_texture)
+        self._destroy_texture(self._fallback_normal_texture)
         self._fallback_color_texture = self._solid_texture(QColor(255, 255, 255, 255))
         # Flat tangent-space normal: +Z, encoded as RGB.
         self._fallback_normal_texture = self._solid_texture(QColor(128, 128, 255, 255))
@@ -694,6 +1008,7 @@ class ChessBoard3DWidget(QOpenGLWidget):
         use_alpha: bool = False,
         unlit: bool = False,
         alpha_cutoff: float = 0.0,
+        opacity: float = 1.0,
     ) -> None:
         if self._program is None or self._gl is None:
             return
@@ -710,6 +1025,8 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._program.setUniformValue("u_use_alpha", 1 if use_alpha else 0)
         self._program.setUniformValue("u_unlit", 1 if unlit else 0)
         self._program.setUniformValue("u_alpha_cutoff", float(alpha_cutoff))
+        self._program.setUniformValue("u_opacity", float(opacity))
+        self._program.setUniformValue("u_screen_uv", 0)
         # Apple's GL driver validates every sampler, even unused ones.
         color_texture = texture if texture is not None else self._fallback_color_texture
         normal_map = normal_texture if normal_texture is not None else self._fallback_normal_texture
@@ -721,6 +1038,13 @@ class ChessBoard3DWidget(QOpenGLWidget):
             self._gl.glActiveTexture(_GL_TEXTURE1)
             normal_map.bind()
             self._program.setUniformValue("u_norm", 1)
+        self._draw_bound_mesh(mesh)
+        # Leave the samplers bound. Unbinding them while this program can still
+        # be validated makes Apple's driver log GLD_TEXTURE_INDEX_2D.
+
+    def _draw_bound_mesh(self, mesh: _GpuMesh) -> None:
+        if self._program is None or self._gl is None:
+            return
         stride = _VERTEX_STRIDE_FLOATS * 4
         mesh.vbo.bind()
         mesh.ibo.bind()
@@ -739,8 +1063,6 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._program.disableAttributeArray(3)
         mesh.ibo.release()
         mesh.vbo.release()
-        # Leave the samplers bound. Unbinding them while this program can still
-        # be validated makes Apple's driver log GLD_TEXTURE_INDEX_2D.
 
     def _log(self, message: str) -> None:
         try:

@@ -1003,6 +1003,16 @@
               "rim": 0.14,
               "board_rim": 0.0,
               "rim_power": 2.4
+            },
+            "shadows": {
+              "enabled": true,
+              "color": [
+                0,
+                0,
+                0
+              ],
+              "opacity": 0.26,
+              "lift": 0.003
             }
           },
           "piece_move_animation": {

@@ -312,6 +312,11 @@ class MainWindow(QMainWindow):
 
         # Rebuild central UI to force widgets to reload styling from config.
         try:
+            # takeCentralWidget() drops the OpenGL context immediately, so GPU
+            # objects must be released while the old 3D board is still attached.
+            old = self.centralWidget()
+            if old is not None:
+                self._release_3d_board_gl(old)
             old = self.takeCentralWidget()
             if old is not None:
                 # DatabaseModels outlive the panel; disconnect bridges before
@@ -1272,8 +1277,27 @@ class MainWindow(QMainWindow):
             # Log error but don't prevent shutdown
             logging_service.error(f"Error during cleanup on shutdown: {e}", exc_info=e)
         
+        self._release_3d_board_gl(self)
         self._save_user_settings()
         event.accept()
+
+    def _release_3d_board_gl(self, root: Optional[QWidget]) -> None:
+        """Destroy 3D board GPU resources while their OpenGL context is still valid."""
+        if root is None:
+            return
+        try:
+            from app.views.widgets.chessboard_3d_widget import ChessBoard3DWidget
+        except Exception:
+            return
+        widgets = []
+        if isinstance(root, ChessBoard3DWidget):
+            widgets.append(root)
+        widgets.extend(root.findChildren(ChessBoard3DWidget))
+        for widget in widgets:
+            try:
+                widget.release_gl()
+            except Exception:
+                pass
 
     def showEvent(self, event) -> None:
         """Handle first paint/show for deferred welcome dialogs."""
