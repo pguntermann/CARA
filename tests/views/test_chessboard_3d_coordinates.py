@@ -7,7 +7,9 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMainWindow
+from PyQt6.QtOpenGLWidgets import QOpenGLWidget
+from PyQt6.QtCore import Qt
 
 from app.config.config_loader import ConfigLoader
 from app.models.board_model import BoardModel
@@ -32,6 +34,40 @@ class TestChessBoard3DCoordinates(unittest.TestCase):
         board.set_use_3d_board(False)
         self.assertIsNotNone(board.board_3d_widget)
         self.assertTrue(board.board_3d_widget.isHidden())
+        board.close()
+
+    def test_opengl_primer_keeps_window_id_when_enabling_3d(self) -> None:
+        window = QMainWindow()
+        primer = QOpenGLWidget(window)
+        primer.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        primer.setFixedSize(1, 1)
+        primer.hide()
+        board = ChessBoardWidget(self.config, BoardModel(), EvaluationModel())
+        window.setCentralWidget(board)
+        window.resize(800, 700)
+        window.show()
+        self.app.processEvents()
+        before = int(window.winId())
+        board.set_use_3d_board(True)
+        self.app.processEvents()
+        self.assertEqual(int(window.winId()), before)
+        window.close()
+
+    def test_3d_chrome_drag_does_not_show_translucent_overlay(self) -> None:
+        board = ChessBoardWidget(self.config, BoardModel(), EvaluationModel())
+        board.resize(800, 700)
+        board.show()
+        board.set_use_3d_board(True)
+        self.app.processEvents()
+        board._arm_chrome_drag("material_widget", board.material_widget.geometry().center())
+        board._start_chrome_drag(board.rect().center())
+        self.app.processEvents()
+        self.assertTrue(board._chrome_dragging)
+        self.assertTrue(board._chrome_drop_overlay.isHidden())
+        self.assertIsNotNone(board._chrome_drag_ghost_hint)
+        self.assertFalse(board._chrome_drag_ghost_hint.isHidden())
+        board._finish_chrome_drag(commit=False)
+        self.assertTrue(board._chrome_drag_ghost_hint.isHidden())
         board.close()
 
     def test_3d_coordinate_toggle_keeps_board_size(self) -> None:

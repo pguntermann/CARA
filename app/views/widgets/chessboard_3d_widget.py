@@ -304,6 +304,11 @@ class ChessBoard3DWidget(QOpenGLWidget):
     def paintGL(self) -> None:
         if not self._ready or self._gl is None or self._program is None or self._camera is None:
             return
+        # QPainter on QOpenGLWidget turns depth testing off and leaves it off.
+        # Without depth, later meshes overwrite nearer ones and the board looks washed out.
+        self._restore_scene_gl_state()
+        # Apple's driver validates every sampler as soon as this program is bound.
+        self._bind_fallback_textures()
         bg = rgb_from_config(self._cfg["background_color"], self._cfg["background_color"])
         self._gl.glClearColor(bg[0], bg[1], bg[2], 1.0)
         self._gl.glClear(_GL_COLOR_BUFFER_BIT | _GL_DEPTH_BUFFER_BIT)
@@ -321,6 +326,8 @@ class ChessBoard3DWidget(QOpenGLWidget):
         fill_dir = light["fill_direction"]
         eye = self._camera.eye()
         self._program.bind()
+        self._program.setUniformValue("u_tex", 0)
+        self._program.setUniformValue("u_norm", 1)
         self._program.setUniformValue("u_light_dir", float(light_dir[0]), float(light_dir[1]), float(light_dir[2]))
         self._program.setUniformValue("u_fill_dir", float(fill_dir[0]), float(fill_dir[1]), float(fill_dir[2]))
         self._program.setUniformValue("u_eye", float(eye[0]), float(eye[1]), float(eye[2]))
@@ -448,6 +455,24 @@ class ChessBoard3DWidget(QOpenGLWidget):
             )
             self._gl.glDisable(_GL_BLEND)
         self._program.release()
+        self._bind_fallback_textures()
+
+    def _restore_scene_gl_state(self) -> None:
+        if self._gl is None:
+            return
+        self._gl.glEnable(_GL_DEPTH_TEST)
+        self._gl.glDepthFunc(_GL_LEQUAL)
+
+    def _bind_fallback_textures(self) -> None:
+        """Keep both shader samplers complete, including after a mesh draw."""
+        if self._gl is None:
+            return
+        if self._fallback_color_texture is not None:
+            self._gl.glActiveTexture(_GL_TEXTURE0)
+            self._fallback_color_texture.bind()
+        if self._fallback_normal_texture is not None:
+            self._gl.glActiveTexture(_GL_TEXTURE1)
+            self._fallback_normal_texture.bind()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -714,11 +739,8 @@ class ChessBoard3DWidget(QOpenGLWidget):
         self._program.disableAttributeArray(3)
         mesh.ibo.release()
         mesh.vbo.release()
-        if normal_map is not None:
-            normal_map.release()
-        if color_texture is not None:
-            self._gl.glActiveTexture(_GL_TEXTURE0)
-            color_texture.release()
+        # Leave the samplers bound. Unbinding them while this program can still
+        # be validated makes Apple's driver log GLD_TEXTURE_INDEX_2D.
 
     def _log(self, message: str) -> None:
         try:

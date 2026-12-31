@@ -506,6 +506,9 @@ class ChessBoardWidget(QWidget):
         self._chrome_drop_align: Optional[str] = None
         self._chrome_drop_index: Optional[int] = None
         self._chrome_drop_overlay: Optional[QWidget] = None
+        self._chrome_drag_preview_hint: Optional[QWidget] = None
+        self._chrome_drag_source_hint: Optional[QWidget] = None
+        self._chrome_drag_ghost_hint: Optional[QWidget] = None
         self._chrome_preview_measuring = False
         self._widget_layout_locked = False
         # Load piece SVGs
@@ -1468,11 +1471,21 @@ class ChessBoardWidget(QWidget):
         self._chrome_dragging = True
         self.grabMouse()
         self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        if self._chrome_drop_overlay is not None:
+        if self._3d_board_visible():
+            # A translucent sibling overlay over QOpenGLWidget makes macOS
+            # sample an unbound texture when the drag moves onto the 3D board.
+            if self._chrome_drop_overlay is not None:
+                self._chrome_drop_overlay.hide()
+            self._ensure_3d_drag_hints()
+        elif self._chrome_drop_overlay is not None:
             self._chrome_drop_overlay.setGeometry(self.rect())
             self._chrome_drop_overlay.show()
-            self._chrome_drop_overlay.raise_()
+            self._raise_chrome_drop_overlay()
         self._update_chrome_drag(pos)
+
+    def _3d_board_visible(self) -> bool:
+        widget = getattr(self, "board_3d_widget", None)
+        return widget is not None and widget.isVisible()
 
     def _update_chrome_drag(self, pos: QPoint) -> None:
         self._chrome_drag_pos = QPoint(pos)
@@ -1480,8 +1493,12 @@ class ChessBoardWidget(QWidget):
         self._chrome_drop_side = side
         self._chrome_drop_align = align
         self._chrome_drop_index = index
-        if self._chrome_drop_overlay is not None:
-            self._chrome_drop_overlay.raise_()
+        if self._3d_board_visible():
+            self.update()
+            self._update_3d_drag_hints()
+        elif self._chrome_drop_overlay is not None:
+            # Repaint only. Raising a translucent overlay over the 3D
+            # QOpenGLWidget on every mouse move can crash Mesa.
             self._chrome_drop_overlay.update()
 
     def _finish_chrome_drag(self, *, commit: bool) -> None:
@@ -1502,9 +1519,12 @@ class ChessBoardWidget(QWidget):
             self.unsetCursor()
         if self._chrome_drop_overlay is not None:
             self._chrome_drop_overlay.hide()
+        self._hide_3d_drag_hints()
         if commit and was_dragging and widget_id and side is not None and align is not None and index is not None:
             self._commit_chrome_drop(widget_id, side, align, index)
         self.update()
+        if self._3d_board_visible():
+            self.board_3d_widget.update()
 
     def _chrome_layout_controller(self) -> Any:
         widget: Any = self
@@ -1640,6 +1660,73 @@ class ChessBoardWidget(QWidget):
             self._apply_chrome_layout()
             self._chrome_preview_measuring = False
 
+    def _chrome_drag_ghost_rect(self) -> Optional[QRect]:
+        if not self._chrome_dragging or not self._chrome_drag_widget_id or self._chrome_drag_pos is None:
+            return None
+        label = WIDGET_LABELS.get(self._chrome_drag_widget_id, self._chrome_drag_widget_id)
+        metrics = QFontMetrics(self.font())
+        text_w = metrics.horizontalAdvance(label) + self._drop_label_padding_x
+        text_h = metrics.height() + self._drop_label_padding_y
+        ghost_x = int(self._chrome_drag_pos.x() + self._drop_label_offset)
+        ghost_y = int(self._chrome_drag_pos.y() + self._drop_label_offset)
+        if ghost_x + text_w > self.width() - 4:
+            ghost_x = int(self._chrome_drag_pos.x() - text_w - 10)
+        if ghost_y + text_h > self.height() - 4:
+            ghost_y = int(self._chrome_drag_pos.y() - text_h - 10)
+        ghost = QRect(max(4, ghost_x), max(4, ghost_y), text_w, text_h)
+        preview = self._chrome_drop_preview_rect()
+        if preview is not None and ghost.intersects(preview):
+            ghost.moveTop(min(self.height() - text_h - 4, preview.bottom() + 8))
+        return ghost
+
+    def _ensure_3d_drag_hints(self) -> None:
+        if self._chrome_drag_preview_hint is None:
+            self._chrome_drag_preview_hint = _ChromeDragHint(self, "preview")
+            self._chrome_drag_source_hint = _ChromeDragHint(self, "source")
+            self._chrome_drag_ghost_hint = _ChromeDragHint(self, "ghost")
+        self._update_3d_drag_hints()
+
+    def _update_3d_drag_hints(self) -> None:
+        if not self._3d_board_visible() or not self._chrome_dragging:
+            self._hide_3d_drag_hints()
+            return
+        self._place_3d_drag_hint(self._chrome_drag_preview_hint, self._chrome_drop_preview_rect())
+        source = self._chrome_slots.get(self._chrome_drag_widget_id or "")
+        self._place_3d_drag_hint(
+            self._chrome_drag_source_hint,
+            None if source is None else source[1],
+        )
+        self._place_3d_drag_hint(self._chrome_drag_ghost_hint, self._chrome_drag_ghost_rect())
+        self._raise_3d_drag_hints()
+
+    def _place_3d_drag_hint(self, hint: Optional[QWidget], rect: Optional[QRect]) -> None:
+        if hint is None:
+            return
+        if rect is None or rect.width() <= 0 or rect.height() <= 0:
+            hint.hide()
+            return
+        hint.setGeometry(rect)
+        hint.show()
+        hint.update()
+
+    def _raise_3d_drag_hints(self) -> None:
+        for hint in (
+            self._chrome_drag_preview_hint,
+            self._chrome_drag_source_hint,
+            self._chrome_drag_ghost_hint,
+        ):
+            if hint is not None and not hint.isHidden():
+                hint.raise_()
+
+    def _hide_3d_drag_hints(self) -> None:
+        for hint in (
+            self._chrome_drag_preview_hint,
+            self._chrome_drag_source_hint,
+            self._chrome_drag_ghost_hint,
+        ):
+            if hint is not None:
+                hint.hide()
+
     def _paint_chrome_drop_indicator(self, painter: QPainter) -> None:
         if not self._chrome_dragging or not self._chrome_drag_widget_id:
             return
@@ -1661,20 +1748,9 @@ class ChessBoardWidget(QWidget):
         if source is not None:
             painter.fillRect(source[1], QColor(0, 0, 0, self._drop_source_dim_alpha))
 
-        if self._chrome_drag_pos is not None:
+        ghost = self._chrome_drag_ghost_rect()
+        if ghost is not None:
             label = WIDGET_LABELS.get(self._chrome_drag_widget_id, self._chrome_drag_widget_id)
-            metrics = QFontMetrics(self.font())
-            text_w = metrics.horizontalAdvance(label) + self._drop_label_padding_x
-            text_h = metrics.height() + self._drop_label_padding_y
-            ghost_x = int(self._chrome_drag_pos.x() + self._drop_label_offset)
-            ghost_y = int(self._chrome_drag_pos.y() + self._drop_label_offset)
-            if ghost_x + text_w > self.width() - 4:
-                ghost_x = int(self._chrome_drag_pos.x() - text_w - 10)
-            if ghost_y + text_h > self.height() - 4:
-                ghost_y = int(self._chrome_drag_pos.y() - text_h - 10)
-            ghost = QRect(max(4, ghost_x), max(4, ghost_y), text_w, text_h)
-            if preview is not None and ghost.intersects(preview):
-                ghost.moveTop(min(self.height() - text_h - 4, preview.bottom() + 8))
             painter.setPen(
                 QPen(QColor(red, green, blue, self._drop_label_border_alpha), self._drop_label_border_width)
             )
@@ -3016,7 +3092,7 @@ class ChessBoardWidget(QWidget):
             elif overlay.model is not None and overlay.model.is_visible:
                 overlay.show()
         if use_3d:
-            widget.raise_()
+            self._stack_chrome_above_3d_board()
         self.update()
 
     def _on_heatmap_visibility_changed_for_3d(self, visible: bool) -> None:
@@ -3025,7 +3101,7 @@ class ChessBoardWidget(QWidget):
         if overlay is None or widget is None or not widget.isVisible():
             return
         overlay.hide()
-        widget.raise_()
+        self._stack_chrome_above_3d_board()
 
     def zoom_3d_board(self, steps: float) -> None:
         """Zoom the 3D board camera. Positive steps zoom in."""
@@ -3054,14 +3130,34 @@ class ChessBoardWidget(QWidget):
         border_size = dims.get("border_size", self._effective_border_size())
         board_size = int(dims["board_size"])
         self.board_size = board_size
-        widget.setGeometry(
+        geometry = QRect(
             int(dims["board_border_start"]),
             int(dims["start_y"] - border_size),
             board_size + int(border_size) * 2,
             board_size + int(border_size) * 2,
         )
+        if widget.geometry() != geometry:
+            widget.setGeometry(geometry)
         if widget.isVisible():
-            widget.raise_()
+            self._stack_chrome_above_3d_board()
+
+    def _raise_chrome_drop_overlay(self) -> None:
+        overlay = getattr(self, "_chrome_drop_overlay", None)
+        if overlay is None or overlay.isHidden():
+            return
+        overlay.raise_()
+
+    def _stack_chrome_above_3d_board(self) -> None:
+        """Keep chrome widgets and the drag overlay above the 3D board."""
+        widget = getattr(self, "board_3d_widget", None)
+        if widget is None or widget.isHidden():
+            return
+        widget.raise_()
+        for chrome in self._chrome_drag_widgets():
+            if chrome.isVisible():
+                chrome.raise_()
+        self._raise_chrome_drop_overlay()
+        self._raise_3d_drag_hints()
 
     def _on_flip_state_changed(self, is_flipped: bool) -> None:
         """Handle flip state change from model.
@@ -3683,7 +3779,7 @@ class ChessBoardWidget(QWidget):
             model.visibility_changed.connect(self._on_heatmap_visibility_changed_for_3d)
             if getattr(self, "board_3d_widget", None) is not None and self.board_3d_widget.isVisible():
                 self.positional_heatmap_overlay.hide()
-                self.board_3d_widget.raise_()
+                self._stack_chrome_above_3d_board()
         
         # Update overlay when board is resized or repainted
         self.update()
@@ -3883,6 +3979,10 @@ class ChessBoardWidget(QWidget):
             self.positional_heatmap_overlay.setGeometry(self.rect())
         if self._chrome_drop_overlay is not None:
             self._chrome_drop_overlay.setGeometry(self.rect())
+            if self._chrome_dragging and not self._3d_board_visible():
+                self._raise_chrome_drop_overlay()
+        if self._chrome_dragging and self._3d_board_visible():
+            self._update_3d_drag_hints()
         self._sync_3d_board_geometry()
     
     def _on_game_tags_widget_visibility_changed(self, show: bool) -> None:
@@ -5218,4 +5318,56 @@ class _ChromeDropOverlay(QWidget):
         if not painter.isActive():
             return
         self._board._paint_chrome_drop_indicator(painter)
+
+
+class _ChromeDragHint(QWidget):
+    """Small drag hint that stays off the 3D OpenGL surface except for the label."""
+
+    def __init__(self, board: ChessBoardWidget, kind: str) -> None:
+        super().__init__(board)
+        self._board = board
+        self._kind = kind
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.hide()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        if not painter.isActive():
+            return
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        board = self._board
+        red, green, blue = board._drop_outline_color
+        if self._kind == "preview":
+            painter.setPen(
+                QPen(
+                    QColor(red, green, blue, board._drop_outline_border_alpha),
+                    board._drop_outline_border_width,
+                    Qt.PenStyle.DashLine,
+                )
+            )
+            painter.setBrush(QBrush(QColor(red, green, blue, board._drop_outline_fill_alpha)))
+            painter.drawRoundedRect(
+                QRectF(self.rect()).adjusted(1, 1, -1, -1),
+                board._drop_outline_radius,
+                board._drop_outline_radius,
+            )
+            return
+        if self._kind == "source":
+            painter.fillRect(self.rect(), QColor(0, 0, 0, board._drop_source_dim_alpha))
+            return
+        widget_id = board._chrome_drag_widget_id
+        if not widget_id:
+            return
+        label = WIDGET_LABELS.get(widget_id, widget_id)
+        painter.setPen(
+            QPen(QColor(red, green, blue, board._drop_label_border_alpha), board._drop_label_border_width)
+        )
+        label_bg = board._drop_label_background
+        painter.setBrush(QBrush(QColor(label_bg[0], label_bg[1], label_bg[2], 255)))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), board._drop_label_radius, board._drop_label_radius)
+        text = board._drop_label_text_color
+        painter.setPen(QPen(QColor(text[0], text[1], text[2])))
+        painter.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), label)
 

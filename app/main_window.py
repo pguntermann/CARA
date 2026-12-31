@@ -99,10 +99,32 @@ class MainWindow(QMainWindow):
         # Set up AI debug callbacks
         self._setup_ai_debug_callbacks()
         
+        # Prime an OpenGL surface before the window is shown so enabling the 3D
+        # board later does not recreate the native window.
+        self._ensure_opengl_surface_primer()
+
         # Log application initialized
         from app.services.logging_service import LoggingService
         logging_service = LoggingService.get_instance()
         logging_service.info("Application initialized: config loaded, services ready")
+
+    def _ensure_opengl_surface_primer(self) -> None:
+        """Create a hidden QOpenGLWidget so the top-level window starts as OpenGL.
+
+        Qt 6.4+ recreates the native window when the first QOpenGLWidget is added
+        to an already visible window. Keeping a tiny hidden OpenGL child from
+        startup avoids that flash when the 3D board is enabled later.
+        """
+        if getattr(self, "_opengl_surface_primer", None) is not None:
+            return
+        from PyQt6.QtOpenGLWidgets import QOpenGLWidget
+
+        primer = QOpenGLWidget(self)
+        primer.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        primer.setFixedSize(1, 1)
+        primer.move(-2, -2)
+        primer.hide()
+        self._opengl_surface_primer = primer
     
     def _setup_window(self) -> None:
         """Setup window properties."""
