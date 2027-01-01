@@ -102,6 +102,35 @@ class TestFocusMode(unittest.TestCase):
         self.assertTrue(panel.game_info_view.isVisible())
         panel.close()
 
+    def test_3d_viewport_fills_view_in_focus_mode(self) -> None:
+        model = BoardModel()
+        model.set_show_evaluation_bar(True)
+        model.set_show_material_widget(True)
+        widget = ChessBoardWidget(self.config, model, EvaluationModel())
+        widget.resize(640, 900)
+        widget.show()
+        widget.set_use_3d_board(True)
+        self.app.processEvents()
+        widget._sync_3d_board_geometry()
+        square = widget.board_3d_widget.geometry()
+        self.assertEqual(square.width(), square.height())
+        self.assertLess(square.height(), widget.height())
+
+        model.set_focus_mode(True)
+        self.app.processEvents()
+        widget._sync_3d_board_geometry()
+        filled = widget.board_3d_widget.geometry()
+        self.assertEqual(filled, widget.rect())
+        self.assertGreater(filled.height(), filled.width())
+
+        model.set_focus_mode(False)
+        self.app.processEvents()
+        widget._sync_3d_board_geometry()
+        restored = widget.board_3d_widget.geometry()
+        self.assertEqual(restored.width(), restored.height())
+        self.assertLess(restored.height(), widget.height())
+        widget.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -68,6 +68,11 @@ class ChessBoard3DHostMixin:
         widget = self.board_3d_widget
         return widget is not None and widget.isVisible()
 
+    def _3d_viewport_fills_view(self) -> bool:
+        """Focus Mode lets the 3D viewport use the whole board view."""
+        model = getattr(self, "_board_model", None)
+        return bool(model is not None and getattr(model, "focus_mode", False))
+
     def _sync_3d_board_state(self) -> None:
         widget = self.board_3d_widget
         if widget is None:
@@ -87,12 +92,15 @@ class ChessBoard3DHostMixin:
         border_size = dims.get("border_size", self._effective_border_size())
         board_size = int(dims["board_size"])
         self.board_size = board_size
-        geometry = QRect(
-            int(dims["board_border_start"]),
-            int(dims["start_y"] - border_size),
-            board_size + int(border_size) * 2,
-            board_size + int(border_size) * 2,
-        )
+        if self._3d_viewport_fills_view():
+            geometry = self.rect()
+        else:
+            geometry = QRect(
+                int(dims["board_border_start"]),
+                int(dims["start_y"] - border_size),
+                board_size + int(border_size) * 2,
+                board_size + int(border_size) * 2,
+            )
         if widget.geometry() != geometry:
             widget.setGeometry(geometry)
         if widget.isVisible():

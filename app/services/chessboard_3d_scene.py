@@ -42,14 +42,26 @@ class OrbitCamera:
             min(self.max_distance, self.distance - steps * delta),
         )
 
-    def eye(self) -> Tuple[float, float, float]:
+    def framed_distance(self, aspect: float) -> float:
+        """Keep the square-view framing when the viewport is rectangular.
+
+        Vertical FOV stays fixed. A tall viewport therefore sees less width, so
+        the camera moves back far enough that the board still fits horizontally.
+        """
+        aspect = max(float(aspect), 1e-6)
+        if aspect < 1.0:
+            return self.distance / aspect
+        return self.distance
+
+    def eye(self, distance: Optional[float] = None) -> Tuple[float, float, float]:
+        dist = self.distance if distance is None else float(distance)
         yaw = math.radians(self.yaw_degrees)
         pitch = math.radians(self.pitch_degrees)
         cos_pitch = math.cos(pitch)
         return (
-            self.distance * math.sin(yaw) * cos_pitch,
-            self.distance * math.sin(pitch),
-            self.distance * math.cos(yaw) * cos_pitch,
+            dist * math.sin(yaw) * cos_pitch,
+            dist * math.sin(pitch),
+            dist * math.cos(yaw) * cos_pitch,
         )
 
 

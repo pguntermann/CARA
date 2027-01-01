@@ -420,12 +420,12 @@ class ChessBoard3DWidget(QOpenGLWidget):
             self._camera.near_plane,
             self._camera.far_plane,
         )
-        view = look_at_matrix(self._camera.eye())
+        eye = self._camera.eye(self._camera.framed_distance(aspect))
+        view = look_at_matrix(eye)
         view_proj = multiply_matrices(proj, view)
         light = self._cfg["light"]
         light_dir = light["direction"]
         fill_dir = light["fill_direction"]
-        eye = self._camera.eye()
         self._program.bind()
         self._program.setUniformValue("u_tex", 0)
         self._program.setUniformValue("u_norm", 1)

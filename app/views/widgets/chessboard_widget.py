@@ -1810,13 +1810,17 @@ class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
         snapshotting = self._painting_flip_snapshot
         if not snapshotting and self._3d_board_visible():
             bg = board_3d_config(self.config)["background_color"]
-            painter.fillRect(
-                QRect(
+            if self._3d_viewport_fills_view():
+                fill = self.rect()
+            else:
+                fill = QRect(
                     board_border_start,
                     start_y - border_size,
                     self.board_size + border_size * 2,
                     self.board_size + border_size * 2,
-                ),
+                )
+            painter.fillRect(
+                fill,
                 QBrush(QColor(int(bg[0]), int(bg[1]), int(bg[2]))),
             )
             if self.show_turn_indicator:

@@ -71,6 +71,9 @@ class TestChessBoard3DScene(unittest.TestCase):
         camera.distance = start
         camera.rotate(10.0, 0.0)
         self.assertNotEqual(camera.yaw_degrees, 0.0)
+        self.assertEqual(camera.framed_distance(1.0), camera.distance)
+        self.assertEqual(camera.framed_distance(1.5), camera.distance)
+        self.assertAlmostEqual(camera.framed_distance(0.5), camera.distance / 0.5)
 
     def test_knight_yaw_follows_color_and_flip(self) -> None:
         white_knight = chess.Piece(chess.KNIGHT, chess.WHITE)
