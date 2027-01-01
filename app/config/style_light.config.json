@@ -908,6 +908,128 @@
             "svg_path": "app/resources/chesspieces/kosal",
             "padding_ratio": 0.05
           },
+          "board_3d": {
+            "background_color": {
+              "$ref": "$_COLOR_BACKGROUND_PRIMARY"
+            },
+            "msaa_samples": 4,
+            "squares": {
+              "light_color": [
+                236,
+                238,
+                242
+              ],
+              "dark_color": [
+                168,
+                189,
+                220
+              ]
+            },
+            "frame": {
+              "color": [
+                120,
+                128,
+                140
+              ],
+              "width": 0.28,
+              "thickness": 0.1
+            },
+            "coordinates": {
+              "color": {
+                "$ref": "$_COLOR_TEXT_SECONDARY"
+              },
+              "size": 0.18,
+              "lift": 0.004,
+              "atlas_pixel_size": 64,
+              "font_pixel_size": 46,
+              "alpha_cutoff": 0.12
+            },
+            "geometry": {
+              "square_size": 1.0,
+              "square_thickness": 0.08
+            },
+            "pieces": {
+              "path": "app/resources/chesspieces_3d",
+              "scale": 18.0,
+              "white_color": [
+                209,
+                209,
+                204
+              ],
+              "black_color": [
+                78,
+                78,
+                82
+              ],
+              "knights_face_left": true,
+              "knight_yaw_white_degrees": 180.0,
+              "knight_yaw_black_degrees": 180.0,
+              "knight_straight_yaw_white_degrees": 90.0,
+              "knight_straight_yaw_black_degrees": -90.0
+            },
+            "camera": {
+              "default_yaw_degrees": 0.0,
+              "default_pitch_degrees": 52.0,
+              "default_distance": 13.5,
+              "min_distance": 7.0,
+              "max_distance": 24.0,
+              "rotate_sensitivity": 0.35,
+              "zoom_step": 0.8,
+              "wheel_zoom_step": 0.9,
+              "fov_degrees": 40.0,
+              "near_plane": 0.1,
+              "far_plane": 80.0,
+              "min_pitch_degrees": -80.0,
+              "max_pitch_degrees": 85.0
+            },
+            "light": {
+              "direction": [
+                0.35,
+                -1.0,
+                0.25
+              ],
+              "fill_direction": [
+                -0.55,
+                -0.25,
+                -0.45
+              ],
+              "ambient": 0.36,
+              "diffuse": 0.5,
+              "fill": 0.28,
+              "hemisphere": 0.14,
+              "specular": 0.2,
+              "board_specular": 0.0,
+              "shininess": 32.0,
+              "rim": 0.14,
+              "board_rim": 0.0,
+              "rim_power": 2.4
+            },
+            "shadows": {
+              "enabled": true,
+              "color": [
+                0,
+                0,
+                0
+              ],
+              "opacity": 0.26,
+              "lift": 0.003
+            },
+            "arrows": {
+              "shaft_width": 0.10,
+              "head_length": 0.22,
+              "head_width": 0.26,
+              "lift": 0.014,
+              "opacity": 0.90
+            },
+            "trajectories": {
+              "lift": 0.016,
+              "marker_lift": 0.018,
+              "line_width_scale": 0.016,
+              "marker_radius_scale": 0.012,
+              "curve_samples": 16,
+              "disk_segments": 20
+            }
+          },
           "piece_move_animation": {
             "enabled": true,
             "duration_ms": 160
@@ -1126,18 +1248,14 @@
                 0,
                 200,
                 100
-              ],
-              "background_radius": 8,
-              "size": 24
+              ]
             },
             "numbered_markers_3": {
               "background_color": [
                 255,
                 150,
                 0
-              ],
-              "background_radius": 8,
-              "size": 24
+              ]
             }
           },
           "evaluation_bar": {
@@ -2545,48 +2663,6 @@
             "encyclopedia_button_size": 18,
             "encyclopedia_icon_size": 14,
             "name_icon_spacing": 4
-          },
-          "analysis_coverage": {
-            "banner_background_color": {
-              "$ref": "$_COLOR_BACKGROUND_3"
-            },
-            "banner_border_color": {
-              "$ref": "$_COLOR_BUTTON_BORDER"
-            },
-            "banner_text_color": {
-              "$ref": "$_COLOR_TEXT_SECONDARY"
-            },
-            "banner_font_size": {
-              "$ref": "$_FONT_SIZE_BASE_SMALL"
-            },
-            "banner_margins": [
-              10,
-              8,
-              10,
-              8
-            ],
-            "banner_spacing": 5,
-            "indicator_size": [
-              12,
-              12
-            ],
-            "colors": {
-              "good_coverage": [
-                100,
-                200,
-                100
-              ],
-              "moderate_coverage": [
-                255,
-                200,
-                100
-              ],
-              "low_coverage": [
-                255,
-                150,
-                150
-              ]
-            }
           },
           "accuracy_distribution": {
             "height": 200,

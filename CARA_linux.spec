@@ -162,7 +162,28 @@ def _linux_filter_xkb_libs(binaries_toc):
     return out
 
 
+# Host C++ runtime must come from the target distro. Bundling Ubuntu 22.04's
+# libstdc++ / libgcc_s shadows newer copies and stops Mesa/GLX from loading.
+_HOST_CXX_RUNTIME_PREFIXES = ("libstdc++.so", "libgcc_s.so")
+
+
+def _linux_filter_host_cxx_runtime(binaries_toc):
+    out = []
+    for entry in binaries_toc:
+        dest = entry[0]
+        base = os.path.basename(dest).lower()
+        if base.startswith(_HOST_CXX_RUNTIME_PREFIXES):
+            print(
+                f"CARA_linux.spec: excluding host C++ runtime {dest}",
+                file=sys.stderr,
+            )
+            continue
+        out.append(entry)
+    return out
+
+
 a.binaries = _linux_filter_xkb_libs(a.binaries)
+a.binaries = _linux_filter_host_cxx_runtime(a.binaries)
 
 pyz = PYZ(a.pure)
 
@@ -219,3 +240,14 @@ _locale = _fallback / "X11" / "locale"
 if not _locale.is_dir():
     raise SystemExit(f"CARA_linux.spec: missing {_locale} after COLLECT")
 print(f"CARA_linux.spec: OK {_locale}", file=sys.stderr)
+_bundled_cxx = [
+    path
+    for path in Path("dist").joinpath("CARA").rglob("*")
+    if path.is_file() and path.name.lower().startswith(_HOST_CXX_RUNTIME_PREFIXES)
+]
+if _bundled_cxx:
+    raise SystemExit(
+        "CARA_linux.spec: host C++ runtime must not be bundled: "
+        + ", ".join(str(path) for path in _bundled_cxx)
+    )
+print("CARA_linux.spec: OK host C++ runtime left to the system", file=sys.stderr)

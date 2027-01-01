@@ -71,6 +71,38 @@ class TestPlayerStatsClockService(unittest.TestCase):
         )
         self.assertIsNone(stats)
 
+    def test_parsed_game_matches_pgn_parse(self) -> None:
+        import io
+
+        import chess.pgn
+
+        parsed = chess.pgn.read_game(io.StringIO(_PGN))
+        from_pgn = build_game_clock_stats(
+            pgn=_PGN,
+            moves=_moves(),
+            player_is_white=True,
+            config=self.config,
+            summary_service=self.summary,
+            game_index=0,
+        )
+        from_parsed = build_game_clock_stats(
+            pgn=_PGN,
+            moves=_moves(),
+            player_is_white=True,
+            config=self.config,
+            summary_service=self.summary,
+            game_index=0,
+            parsed_game=parsed,
+        )
+        self.assertIsNotNone(from_pgn)
+        self.assertIsNotNone(from_parsed)
+        assert from_pgn is not None and from_parsed is not None
+        self.assertEqual(len(from_pgn.player_samples), len(from_parsed.player_samples))
+        self.assertAlmostEqual(
+            from_pgn.player_samples[0].emt_seconds or 0.0,
+            from_parsed.player_samples[0].emt_seconds or 0.0,
+        )
+
     def test_builds_remaining_fractions_and_derived_move_times(self) -> None:
         game = build_game_clock_stats(
             pgn=_PGN,

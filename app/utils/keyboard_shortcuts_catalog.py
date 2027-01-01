@@ -144,6 +144,32 @@ def _ancestor_excluded(menu: QMenu) -> bool:
     return False
 
 
+def _window_from_menu_bar(menu_bar: Optional[QMenuBar]) -> Optional[QWidget]:
+    if menu_bar is None:
+        return None
+    parent = menu_bar.parent()
+    return parent if isinstance(parent, QWidget) else None
+
+
+def _iter_extra_shortcut_actions(
+    menu_bar: Optional[QMenuBar],
+) -> Iterable[Tuple[str, QAction]]:
+    """Yield (category, action) pairs kept off the menus but still bindable."""
+    window = _window_from_menu_bar(menu_bar)
+    extras = getattr(window, "extra_shortcut_actions", None) if window is not None else None
+    if not extras:
+        return
+    for item in extras:
+        if not isinstance(item, tuple) or len(item) != 2:
+            continue
+        category, action = item
+        if not isinstance(category, str) or not isinstance(action, QAction):
+            continue
+        cleaned = category.strip()
+        if cleaned:
+            yield cleaned, action
+
+
 def collect_menu_entries(
     menu_bar: QMenuBar,
     *,
@@ -152,6 +178,38 @@ def collect_menu_entries(
     """Walk the menu bar and collect bindable leaf QActions."""
     entries: List[ShortcutEntry] = []
     seen_ids: Set[str] = set()
+    extras_by_category: Dict[str, List[QAction]] = {}
+    for category, action in _iter_extra_shortcut_actions(menu_bar):
+        extras_by_category.setdefault(category, []).append(action)
+
+    def _append_action(category: str, action: QAction, submenu_path: Tuple[str, ...] = ()) -> None:
+        if action.isSeparator() or action.menu() is not None:
+            return
+        if is_shortcuts_excluded(action):
+            return
+        leaf = _clean_action_text(action.text())
+        if not leaf:
+            return
+        # Placeholder / disabled headers such as "(No engines configured)".
+        if not action.isEnabled() and leaf.startswith("("):
+            return
+        label = _action_label(leaf, submenu_path)
+        shortcut = format_shortcut(action.shortcut())
+        if not shortcut and not include_unbound:
+            return
+        binding_id = make_binding_id(category, label)
+        if binding_id in seen_ids:
+            return
+        seen_ids.add(binding_id)
+        entries.append(
+            ShortcutEntry(
+                category=category,
+                action=label,
+                shortcut=shortcut,
+                binding_id=binding_id,
+                is_navigation=False,
+            )
+        )
 
     for top_action in menu_bar.actions():
         top_menu = top_action.menu()
@@ -168,29 +226,12 @@ def collect_menu_entries(
                 continue
             if is_shortcuts_excluded(action) or _ancestor_excluded(parent_menu):
                 continue
-            leaf = _clean_action_text(action.text())
-            if not leaf:
-                continue
-            # Placeholder / disabled headers such as "(No engines configured)".
-            if not action.isEnabled() and leaf.startswith("("):
-                continue
-            label = _action_label(leaf, submenu_path)
-            shortcut = format_shortcut(action.shortcut())
-            if not shortcut and not include_unbound:
-                continue
-            binding_id = make_binding_id(category, label)
-            if binding_id in seen_ids:
-                continue
-            seen_ids.add(binding_id)
-            entries.append(
-                ShortcutEntry(
-                    category=category,
-                    action=label,
-                    shortcut=shortcut,
-                    binding_id=binding_id,
-                    is_navigation=False,
-                )
-            )
+            _append_action(category, action, submenu_path)
+        for extra_action in extras_by_category.pop(category, []):
+            _append_action(category, extra_action)
+    for category, extra_actions in extras_by_category.items():
+        for extra_action in extra_actions:
+            _append_action(category, extra_action)
     return entries
 
 
@@ -304,6 +345,14 @@ def find_menu_action(
                 continue
             if _action_label(leaf, submenu_path) == action_label:
                 return action
+    for category_name, action in _iter_extra_shortcut_actions(menu_bar):
+        if category_name != category:
+            continue
+        if is_shortcuts_excluded(action):
+            continue
+        leaf = _clean_action_text(action.text())
+        if leaf and leaf == action_label:
+            return action
     return None
 
 

@@ -20,11 +20,9 @@ from PyQt6.QtGui import (
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtCore import Qt, QRect, QRectF, QPointF, QTimer, QPoint, QByteArray, QVariantAnimation, QEasingCurve, QEvent
 from pathlib import Path
-import io
 import sys
 from colorsys import rgb_to_hls, hls_to_rgb
 import chess
-import chess.pgn
 from dataclasses import dataclass
 from typing import Dict, Any, Optional, List, Tuple, TYPE_CHECKING
 
@@ -40,11 +38,9 @@ from app.views.widgets.material_widget import MaterialWidget
 from app.views.widgets.evaluation_bar_widget import EvaluationBarWidget
 from app.views.widgets.game_tags_widget import GameTagsWidget
 from app.views.widgets.castling_rights_widget import CastlingRightsWidget
+from app.views.widgets.chessboard_3d_host import ChessBoard3DHostMixin
 from app.views.widgets.clock_widget import ClockWidget
-from app.services.clock_time_service import (
-    clock_snapshot_at_path,
-    parse_game_clocks_from_game,
-)
+from app.services.clock_time_service import BoardClockCache
 from app.services.board_widget_layout import (
     STRETCH_WIDGETS,
     WIDGET_LABELS,
@@ -56,6 +52,7 @@ from app.services.board_widget_layout import (
     visible_widgets,
     widgets_on_side,
 )
+from app.services.chessboard_3d_scene import board_3d_config
 from app.services.logging_service import LoggingService
 
 
@@ -68,7 +65,7 @@ class _AnimatingPiece:
     to_square: int
 
 
-class ChessBoardWidget(QWidget):
+class ChessBoardWidget(ChessBoard3DHostMixin, QWidget):
     """Chess board widget displaying a configurable 8x8 board."""
     
     def __init__(self, config: Dict[str, Any], board_model: Optional[BoardModel] = None,
@@ -83,6 +80,11 @@ class ChessBoardWidget(QWidget):
         """
         super().__init__()
         self.config = config
+        # Construct the OpenGL 3D board only when 3D mode is enabled. A hidden
+        # QOpenGLWidget still forces Qt to use an OpenGL backing store for the
+        # whole main window.
+        self.board_3d_widget = None
+        self._use_3d_board = False
         self._board_model: Optional[BoardModel] = None
         self._evaluation_model: Optional[EvaluationModel] = evaluation_model
         self._load_config()
@@ -117,9 +119,7 @@ class ChessBoardWidget(QWidget):
         self.white_clock_widget.setVisible(False)
         self.black_clock_widget = ClockWidget(self.config, is_white=False, parent=self)
         self.black_clock_widget.setVisible(False)
-        self._clock_game_data = None
-        self._clock_parsed_game = None
-        self._clock_pgn = ""
+        self._clock_cache = BoardClockCache()
         self._clock_snapshot = None
 
         # Castling rights widget (pills) anchored near the turn indicator.
@@ -127,7 +127,7 @@ class ChessBoardWidget(QWidget):
         self.castling_rights_widget.setParent(self)
         self.castling_rights_widget.setVisible(False)
         self._setup_chrome_drag()
-        
+
         # Create positional heat-map overlay (will be set later via set_positional_heatmap_model)
         self.positional_heatmap_overlay = None
         self.positional_heatmap_controller = None  # Will be set later for hover tooltips
@@ -264,6 +264,7 @@ class ChessBoardWidget(QWidget):
         from app.services.user_settings_service import UserSettingsService
         board_visibility = UserSettingsService.get_instance().get_settings().get('board_visibility', {})
         self.board_animations_user_enabled = bool(board_visibility.get('enable_board_animations', True))
+        self._reload_3d_board_config()
         
         # Turn indicator
         indicator_config = board_config.get('turn_indicator', {})
@@ -380,6 +381,7 @@ class ChessBoardWidget(QWidget):
         # Markers for trajectory 3
         numbered_markers_3_config = positional_plans_config.get('numbered_markers_3', {})
         self.marker_3_background_color = numbered_markers_3_config.get('background_color', [255, 150, 0])
+        self._sync_3d_trajectories()
 
     def _variation_style_active(self) -> bool:
         return bool(
@@ -426,6 +428,7 @@ class ChessBoardWidget(QWidget):
             return
         self._viewing_variation = viewing
         self._cached_dimensions = None
+        self._sync_3d_arrows()
         self.update()
 
     def _on_active_path_for_variation_appearance(self, path: object) -> None:
@@ -504,6 +507,9 @@ class ChessBoardWidget(QWidget):
         self._chrome_drop_align: Optional[str] = None
         self._chrome_drop_index: Optional[int] = None
         self._chrome_drop_overlay: Optional[QWidget] = None
+        self._chrome_drag_preview_hint: Optional[QWidget] = None
+        self._chrome_drag_source_hint: Optional[QWidget] = None
+        self._chrome_drag_ghost_hint: Optional[QWidget] = None
         self._chrome_preview_measuring = False
         self._widget_layout_locked = False
         # Load piece SVGs
@@ -549,7 +555,7 @@ class ChessBoardWidget(QWidget):
         eval_bar_visible = self.evaluation_bar and self.evaluation_bar.isVisible()
         material_widget_visible = self.material_widget and self.material_widget.isVisible()
         game_tags_widget_visible = self.game_tags_widget and self.game_tags_widget.isVisible()
-        coordinates_visible = self.show_coordinates
+        coordinates_visible = self._uses_outside_coordinates()
         chrome_visibility = self._chrome_visibility()
         layout_key = layout_fingerprint(self._widget_layout)
         game_tags_extent = self._game_tags_extent()
@@ -901,7 +907,7 @@ class ChessBoardWidget(QWidget):
                 left = thickness
             else:
                 right = thickness
-        coord = self.coord_border_width if self.show_coordinates else 0
+        coord = self._coordinate_extent()
         border = self._effective_border_size()
         usable = self.width() - self.padding[0] - self.padding[2] - left - right - coord - border * 2
         return max(1, usable)
@@ -931,6 +937,7 @@ class ChessBoardWidget(QWidget):
         self._invalidate_cache()
         self._calculate_board_dimensions()
         self._apply_chrome_layout()
+        self._sync_3d_board_geometry()
         self.update()
 
     def _apply_chrome_layout(self) -> None:
@@ -1316,9 +1323,15 @@ class ChessBoardWidget(QWidget):
         x, y, w, h = self._turn_indicator_rect
         return QRect(int(x), int(y), int(w), int(h)).contains(pos)
 
+    def _uses_outside_coordinates(self) -> bool:
+        """Return True when the 2D board reserves an outside coordinate strip."""
+        if not self.show_coordinates:
+            return False
+        return not self._use_3d_board
+
     def _coordinate_extent(self) -> int:
         """Width of the rank/file coordinate strip, or 0 when coordinates are hidden."""
-        return int(self.coord_border_width) if self.show_coordinates else 0
+        return int(self.coord_border_width) if self._uses_outside_coordinates() else 0
 
     def _board_group_edges(self) -> Tuple[int, int, int, int]:
         dims = self._calculate_board_dimensions()
@@ -1459,10 +1472,16 @@ class ChessBoardWidget(QWidget):
         self._chrome_dragging = True
         self.grabMouse()
         self.setCursor(Qt.CursorShape.ClosedHandCursor)
-        if self._chrome_drop_overlay is not None:
+        if self._3d_board_visible():
+            # A translucent sibling overlay over QOpenGLWidget makes macOS
+            # sample an unbound texture when the drag moves onto the 3D board.
+            if self._chrome_drop_overlay is not None:
+                self._chrome_drop_overlay.hide()
+            self._ensure_3d_drag_hints()
+        elif self._chrome_drop_overlay is not None:
             self._chrome_drop_overlay.setGeometry(self.rect())
             self._chrome_drop_overlay.show()
-            self._chrome_drop_overlay.raise_()
+            self._raise_chrome_drop_overlay()
         self._update_chrome_drag(pos)
 
     def _update_chrome_drag(self, pos: QPoint) -> None:
@@ -1471,8 +1490,12 @@ class ChessBoardWidget(QWidget):
         self._chrome_drop_side = side
         self._chrome_drop_align = align
         self._chrome_drop_index = index
-        if self._chrome_drop_overlay is not None:
-            self._chrome_drop_overlay.raise_()
+        if self._3d_board_visible():
+            self.update()
+            self._update_3d_drag_hints()
+        elif self._chrome_drop_overlay is not None:
+            # Repaint only. Raising a translucent overlay over the 3D
+            # QOpenGLWidget on every mouse move can crash Mesa.
             self._chrome_drop_overlay.update()
 
     def _finish_chrome_drag(self, *, commit: bool) -> None:
@@ -1493,9 +1516,12 @@ class ChessBoardWidget(QWidget):
             self.unsetCursor()
         if self._chrome_drop_overlay is not None:
             self._chrome_drop_overlay.hide()
+        self._hide_3d_drag_hints()
         if commit and was_dragging and widget_id and side is not None and align is not None and index is not None:
             self._commit_chrome_drop(widget_id, side, align, index)
         self.update()
+        if self._3d_board_visible():
+            self.board_3d_widget.update()
 
     def _chrome_layout_controller(self) -> Any:
         widget: Any = self
@@ -1631,6 +1657,73 @@ class ChessBoardWidget(QWidget):
             self._apply_chrome_layout()
             self._chrome_preview_measuring = False
 
+    def _chrome_drag_ghost_rect(self) -> Optional[QRect]:
+        if not self._chrome_dragging or not self._chrome_drag_widget_id or self._chrome_drag_pos is None:
+            return None
+        label = WIDGET_LABELS.get(self._chrome_drag_widget_id, self._chrome_drag_widget_id)
+        metrics = QFontMetrics(self.font())
+        text_w = metrics.horizontalAdvance(label) + self._drop_label_padding_x
+        text_h = metrics.height() + self._drop_label_padding_y
+        ghost_x = int(self._chrome_drag_pos.x() + self._drop_label_offset)
+        ghost_y = int(self._chrome_drag_pos.y() + self._drop_label_offset)
+        if ghost_x + text_w > self.width() - 4:
+            ghost_x = int(self._chrome_drag_pos.x() - text_w - 10)
+        if ghost_y + text_h > self.height() - 4:
+            ghost_y = int(self._chrome_drag_pos.y() - text_h - 10)
+        ghost = QRect(max(4, ghost_x), max(4, ghost_y), text_w, text_h)
+        preview = self._chrome_drop_preview_rect()
+        if preview is not None and ghost.intersects(preview):
+            ghost.moveTop(min(self.height() - text_h - 4, preview.bottom() + 8))
+        return ghost
+
+    def _ensure_3d_drag_hints(self) -> None:
+        if self._chrome_drag_preview_hint is None:
+            self._chrome_drag_preview_hint = _ChromeDragHint(self, "preview")
+            self._chrome_drag_source_hint = _ChromeDragHint(self, "source")
+            self._chrome_drag_ghost_hint = _ChromeDragHint(self, "ghost")
+        self._update_3d_drag_hints()
+
+    def _update_3d_drag_hints(self) -> None:
+        if not self._3d_board_visible() or not self._chrome_dragging:
+            self._hide_3d_drag_hints()
+            return
+        self._place_3d_drag_hint(self._chrome_drag_preview_hint, self._chrome_drop_preview_rect())
+        source = self._chrome_slots.get(self._chrome_drag_widget_id or "")
+        self._place_3d_drag_hint(
+            self._chrome_drag_source_hint,
+            None if source is None else source[1],
+        )
+        self._place_3d_drag_hint(self._chrome_drag_ghost_hint, self._chrome_drag_ghost_rect())
+        self._raise_3d_drag_hints()
+
+    def _place_3d_drag_hint(self, hint: Optional[QWidget], rect: Optional[QRect]) -> None:
+        if hint is None:
+            return
+        if rect is None or rect.width() <= 0 or rect.height() <= 0:
+            hint.hide()
+            return
+        hint.setGeometry(rect)
+        hint.show()
+        hint.update()
+
+    def _raise_3d_drag_hints(self) -> None:
+        for hint in (
+            self._chrome_drag_preview_hint,
+            self._chrome_drag_source_hint,
+            self._chrome_drag_ghost_hint,
+        ):
+            if hint is not None and not hint.isHidden():
+                hint.raise_()
+
+    def _hide_3d_drag_hints(self) -> None:
+        for hint in (
+            self._chrome_drag_preview_hint,
+            self._chrome_drag_source_hint,
+            self._chrome_drag_ghost_hint,
+        ):
+            if hint is not None:
+                hint.hide()
+
     def _paint_chrome_drop_indicator(self, painter: QPainter) -> None:
         if not self._chrome_dragging or not self._chrome_drag_widget_id:
             return
@@ -1652,20 +1745,9 @@ class ChessBoardWidget(QWidget):
         if source is not None:
             painter.fillRect(source[1], QColor(0, 0, 0, self._drop_source_dim_alpha))
 
-        if self._chrome_drag_pos is not None:
+        ghost = self._chrome_drag_ghost_rect()
+        if ghost is not None:
             label = WIDGET_LABELS.get(self._chrome_drag_widget_id, self._chrome_drag_widget_id)
-            metrics = QFontMetrics(self.font())
-            text_w = metrics.horizontalAdvance(label) + self._drop_label_padding_x
-            text_h = metrics.height() + self._drop_label_padding_y
-            ghost_x = int(self._chrome_drag_pos.x() + self._drop_label_offset)
-            ghost_y = int(self._chrome_drag_pos.y() + self._drop_label_offset)
-            if ghost_x + text_w > self.width() - 4:
-                ghost_x = int(self._chrome_drag_pos.x() - text_w - 10)
-            if ghost_y + text_h > self.height() - 4:
-                ghost_y = int(self._chrome_drag_pos.y() - text_h - 10)
-            ghost = QRect(max(4, ghost_x), max(4, ghost_y), text_w, text_h)
-            if preview is not None and ghost.intersects(preview):
-                ghost.moveTop(min(self.height() - text_h - 4, preview.bottom() + 8))
             painter.setPen(
                 QPen(QColor(red, green, blue, self._drop_label_border_alpha), self._drop_label_border_width)
             )
@@ -1693,7 +1775,7 @@ class ChessBoardWidget(QWidget):
         start_y = dims['start_y']
         coord_border_start = dims['coord_border_start']
         board_border_start = dims['board_border_start']
-        coord_border_width = self.coord_border_width if self.show_coordinates else 0
+        coord_border_width = self._coordinate_extent()
         border_size = dims.get('border_size', self._effective_border_size())
         border_color_rgb = self._effective_border_color()
         light_rgb = self._effective_light_square_color()
@@ -1726,6 +1808,24 @@ class ChessBoardWidget(QWidget):
             return
 
         snapshotting = self._painting_flip_snapshot
+        if not snapshotting and self._3d_board_visible():
+            bg = board_3d_config(self.config)["background_color"]
+            if self._3d_viewport_fills_view():
+                fill = self.rect()
+            else:
+                fill = QRect(
+                    board_border_start,
+                    start_y - border_size,
+                    self.board_size + border_size * 2,
+                    self.board_size + border_size * 2,
+                )
+            painter.fillRect(
+                fill,
+                QBrush(QColor(int(bg[0]), int(bg[1]), int(bg[2]))),
+            )
+            if self.show_turn_indicator:
+                self._draw_turn_indicator(painter)
+            return
         
         # Draw border
         if border_size > 0:
@@ -2670,6 +2770,7 @@ class ChessBoardWidget(QWidget):
                 col = file
             
             self.board[row][col] = (color, piece_type)
+        self._sync_3d_board_state()
     
     def _load_standard_starting_position(self) -> None:
         """Load standard chess starting position (fallback)."""
@@ -2715,6 +2816,10 @@ class ChessBoardWidget(QWidget):
                     self._board_model.flip_state_changed.disconnect(self._on_flip_state_changed)
                 if hasattr(self._board_model, 'hide_other_arrows_during_plan_exploration_changed'):
                     self._board_model.hide_other_arrows_during_plan_exploration_changed.disconnect(self._on_hide_other_arrows_during_plan_exploration_changed)
+                if hasattr(self._board_model, 'use_3d_board_changed'):
+                    self._board_model.use_3d_board_changed.disconnect(self._on_use_3d_board_changed)
+                if hasattr(self._board_model, "focus_mode_changed"):
+                    self._board_model.focus_mode_changed.disconnect(self._on_focus_mode_changed)
             except TypeError:
                 # Signal was not connected, ignore
                 pass
@@ -2758,12 +2863,16 @@ class ChessBoardWidget(QWidget):
             model.widget_layout_lock_changed.connect(self._on_widget_layout_lock_changed)
         if hasattr(model, 'turn_changed'):
             model.turn_changed.connect(self._on_turn_changed)
+        if hasattr(model, "use_3d_board_changed"):
+            model.use_3d_board_changed.connect(self._on_use_3d_board_changed)
+        if hasattr(model, "focus_mode_changed"):
+            model.focus_mode_changed.connect(self._on_focus_mode_changed)
         
         # Initialize view with current model state
         self._load_position_from_model()
         self._update_turn_state()
         self._update_coordinates_visibility(model.show_coordinates)
-        self._update_turn_indicator_visibility(model.show_turn_indicator)
+        self._update_turn_indicator_visibility(self._chrome_shown(model.show_turn_indicator))
         self._update_playedmove_arrow_visibility(model.show_playedmove_arrow)
         self._update_bestnextmove_arrow_visibility(model.show_bestnextmove_arrow)
         self._update_pv2_arrow_visibility(model.show_pv2_arrow)
@@ -2778,28 +2887,30 @@ class ChessBoardWidget(QWidget):
         
         # Update evaluation bar visibility if model has it
         if hasattr(model, 'show_evaluation_bar'):
-            self.set_evaluation_bar_visible(model.show_evaluation_bar)
+            self.set_evaluation_bar_visible(self._chrome_shown(model.show_evaluation_bar))
         if hasattr(model, 'is_flipped'):
             self.set_evaluation_bar_flipped(model.is_flipped)
         
         # Update material widget visibility if model has it
         if hasattr(model, 'show_material_widget'):
-            self.set_material_widget_visible(model.show_material_widget)
+            self.set_material_widget_visible(self._chrome_shown(model.show_material_widget))
         if hasattr(model, 'is_flipped'):
             self.set_material_widget_flipped(model.is_flipped)
 
         # Update game tags widget visibility if model has it
         if hasattr(model, "show_game_tags_widget"):
-            self.set_game_tags_widget_visible(model.show_game_tags_widget)
+            self.set_game_tags_widget_visible(self._chrome_shown(model.show_game_tags_widget))
         self._refresh_clock_widgets()
 
         # Update castling rights widget visibility if model has it
         if hasattr(model, "show_castling_rights_widget"):
-            self.set_castling_rights_widget_visible(model.show_castling_rights_widget)
+            self.set_castling_rights_widget_visible(self._chrome_shown(model.show_castling_rights_widget))
         if hasattr(model, "widget_layout"):
             self.set_widget_layout(model.widget_layout)
         if hasattr(model, "lock_widget_layout"):
             self.set_widget_layout_locked(model.lock_widget_layout)
+        if hasattr(model, "use_3d_board"):
+            self.set_use_3d_board(model.use_3d_board)
         
         # Connect material widget to board model
         self.material_widget.set_board_model(model)
@@ -2833,6 +2944,7 @@ class ChessBoardWidget(QWidget):
         )
 
         self._load_position_from_model()
+        self._sync_3d_board_state()
         self._refresh_clock_widgets()
         self._apply_chrome_layout()
 
@@ -2936,7 +3048,14 @@ class ChessBoardWidget(QWidget):
         if not self.board_animations_user_enabled:
             self._stop_piece_move_animation()
             self._abort_flip_animation(apply_model=True)
+            self._load_position_from_model()
             self.update()
+
+    def _raise_chrome_drop_overlay(self) -> None:
+        overlay = getattr(self, "_chrome_drop_overlay", None)
+        if overlay is None or overlay.isHidden():
+            return
+        overlay.raise_()
 
     def _on_flip_state_changed(self, is_flipped: bool) -> None:
         """Handle flip state change from model.
@@ -2959,8 +3078,10 @@ class ChessBoardWidget(QWidget):
 
         self._abort_flip_animation(apply_model=False)
 
+        use_3d = self._3d_board_visible()
         if (
-            not self.board_flip_animation_enabled
+            use_3d
+            or not self.board_flip_animation_enabled
             or not getattr(self, "board_animations_user_enabled", True)
             or self.board_flip_animation_duration_ms <= 0
             or not self.isVisible()
@@ -3182,6 +3303,7 @@ class ChessBoardWidget(QWidget):
             if 0 <= row < self.square_count and 0 <= col < self.square_count:
                 self.board[row][col] = None
 
+        self._sync_3d_move_animation()
         self._move_animation.stop()
         self._move_animation.setDuration(self.piece_move_animation_duration_ms)
         self._move_animation.start()
@@ -3193,17 +3315,20 @@ class ChessBoardWidget(QWidget):
             self._move_animation.stop()
         self._animating_pieces = []
         self._move_anim_progress = 1.0
+        self._clear_3d_move_animation()
 
     def _on_move_animation_value(self, value: object) -> None:
         try:
             self._move_anim_progress = float(value)
         except (TypeError, ValueError):
             self._move_anim_progress = 1.0
+        self._sync_3d_move_animation()
         self.update()
 
     def _on_move_animation_finished(self) -> None:
         self._animating_pieces = []
         self._move_anim_progress = 1.0
+        self._clear_3d_move_animation()
         self._load_position_from_model()
         self.update()
         self._notify_navigation_settled()
@@ -3234,6 +3359,7 @@ class ChessBoardWidget(QWidget):
             show: True if coordinates should be visible, False otherwise.
         """
         self.show_coordinates = show
+        self._sync_3d_coordinates_visibility(show)
         self._reflow_chrome()
         # Trigger repaint to update the board with new dimensions
         self.update()
@@ -3244,7 +3370,7 @@ class ChessBoardWidget(QWidget):
         Args:
             show: True if turn indicator should be visible, False otherwise.
         """
-        self._update_turn_indicator_visibility(show)
+        self._update_turn_indicator_visibility(self._chrome_shown(show))
         self._reflow_chrome()
     
     def _update_turn_indicator_visibility(self, show: bool) -> None:
@@ -3270,6 +3396,7 @@ class ChessBoardWidget(QWidget):
             visible: True if played move arrow should be visible, False otherwise.
         """
         self.show_playedmove_arrow = visible
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_last_move_changed(self, move: Optional[chess.Move]) -> None:
@@ -3287,6 +3414,7 @@ class ChessBoardWidget(QWidget):
             move: The last Move object, or None if no move.
         """
         self._last_move = move
+        self._sync_3d_arrows()
         # Avoid an extra full repaint while a slide is already driving frames.
         if self._animating_pieces:
             return
@@ -3308,6 +3436,7 @@ class ChessBoardWidget(QWidget):
             visible: True if best next move arrow should be visible, False otherwise.
         """
         self.show_bestnextmove_arrow = visible
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_best_next_move_changed(self, move: Optional[chess.Move]) -> None:
@@ -3326,6 +3455,7 @@ class ChessBoardWidget(QWidget):
             move: The best next move, or None if no move.
         """
         self._best_next_move = move
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_pv2_arrow_visibility_changed(self, visible: bool) -> None:
@@ -3344,6 +3474,7 @@ class ChessBoardWidget(QWidget):
             visible: True if PV2 arrow should be visible, False otherwise.
         """
         self.show_pv2_arrow = visible
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_pv3_arrow_visibility_changed(self, visible: bool) -> None:
@@ -3362,6 +3493,7 @@ class ChessBoardWidget(QWidget):
             visible: True if PV3 arrow should be visible, False otherwise.
         """
         self.show_pv3_arrow = visible
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_pv2_move_changed(self, move: Optional[chess.Move]) -> None:
@@ -3380,6 +3512,7 @@ class ChessBoardWidget(QWidget):
             move: The PV2 move, or None if no move.
         """
         self._pv2_move = move
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_pv3_move_changed(self, move: Optional[chess.Move]) -> None:
@@ -3398,6 +3531,7 @@ class ChessBoardWidget(QWidget):
             move: The PV3 move, or None if no move.
         """
         self._pv3_move = move
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_bestalternativemove_arrow_visibility_changed(self, visible: bool) -> None:
@@ -3416,6 +3550,7 @@ class ChessBoardWidget(QWidget):
             visible: True if best alternative move arrow should be visible, False otherwise.
         """
         self.show_bestalternativemove_arrow = visible
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
 
     def _on_move_classification_icons_visibility_changed(self, visible: bool) -> None:
@@ -3443,6 +3578,7 @@ class ChessBoardWidget(QWidget):
             move: The best alternative move, or None if no move.
         """
         self._best_alternative_move = move
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_positional_plan_changed(self, plan) -> None:
@@ -3451,7 +3587,7 @@ class ChessBoardWidget(QWidget):
         Args:
             plan: PieceTrajectory object, or None if no plan.
         """
-        # Plan is stored in model, we just need to repaint
+        self._sync_3d_trajectories()
         self.update()  # Trigger repaint
     
     def _on_active_pv_plan_changed(self, pv_number: int) -> None:
@@ -3461,6 +3597,7 @@ class ChessBoardWidget(QWidget):
             pv_number: 0 if no plan active, 1-3 for PV1-PV3.
         """
         # Active PV plan is stored in model, we just need to repaint
+        self._sync_3d_arrows()
         self.update()  # Trigger repaint
     
     def _on_hide_other_arrows_during_plan_exploration_changed(self, hide: bool) -> None:
@@ -3469,6 +3606,7 @@ class ChessBoardWidget(QWidget):
         Args:
             hide: True if other arrows should be hidden, False otherwise.
         """
+        self._sync_3d_arrows()
         self.update()
     
     def _on_turn_changed(self, is_white_turn: bool) -> None:
@@ -3513,6 +3651,10 @@ class ChessBoardWidget(QWidget):
                 self.config, model, self
             )
             self.positional_heatmap_overlay.setGeometry(self.rect())
+            model.visibility_changed.connect(self._on_heatmap_visibility_changed_for_3d)
+            if self._3d_board_visible():
+                self.positional_heatmap_overlay.hide()
+                self._stack_chrome_above_3d_board()
         
         # Update overlay when board is resized or repainted
         self.update()
@@ -3552,11 +3694,11 @@ class ChessBoardWidget(QWidget):
         Args:
             show: True if material widget should be visible, False otherwise.
         """
-        self.set_material_widget_visible(show)
+        self.set_material_widget_visible(self._chrome_shown(show))
 
     def _on_castling_rights_widget_visibility_changed(self, show: bool) -> None:
         """Handle castling rights widget visibility change from model."""
-        self.set_castling_rights_widget_visible(show)
+        self.set_castling_rights_widget_visible(self._chrome_shown(show))
 
     def _on_widget_layout_changed(self) -> None:
         """Handle board chrome layout changes from the model."""
@@ -3712,10 +3854,15 @@ class ChessBoardWidget(QWidget):
             self.positional_heatmap_overlay.setGeometry(self.rect())
         if self._chrome_drop_overlay is not None:
             self._chrome_drop_overlay.setGeometry(self.rect())
+            if self._chrome_dragging and not self._3d_board_visible():
+                self._raise_chrome_drop_overlay()
+        if self._chrome_dragging and self._3d_board_visible():
+            self._update_3d_drag_hints()
+        self._sync_3d_board_geometry()
     
     def _on_game_tags_widget_visibility_changed(self, show: bool) -> None:
         """Handle game tags widget visibility change from model."""
-        self.set_game_tags_widget_visible(show)
+        self.set_game_tags_widget_visible(self._chrome_shown(show))
 
     def set_game_tags_widget_visible(self, visible: bool) -> None:
         """Set game tags widget visibility and reflow board sizing."""
@@ -3738,8 +3885,35 @@ class ChessBoardWidget(QWidget):
         if model is None:
             return False
         if widget_id == "white_clock_widget":
-            return bool(getattr(model, "show_white_clock_widget", False))
-        return bool(getattr(model, "show_black_clock_widget", False))
+            preferred = bool(getattr(model, "show_white_clock_widget", False))
+        else:
+            preferred = bool(getattr(model, "show_black_clock_widget", False))
+        return self._chrome_shown(preferred)
+
+    def _chrome_shown(self, preferred: bool) -> bool:
+        """Return whether chrome should appear for the current Focus Mode."""
+        model = self._board_model
+        if model is not None and hasattr(model, "chrome_visible"):
+            return bool(model.chrome_visible(preferred))
+        return bool(preferred)
+
+    def _on_focus_mode_changed(self, _enabled: bool) -> None:
+        """Hide or restore board chrome widgets for Focus Mode."""
+        model = self._board_model
+        if model is None:
+            return
+        self._update_turn_indicator_visibility(self._chrome_shown(model.show_turn_indicator))
+        if hasattr(model, "show_evaluation_bar"):
+            self.set_evaluation_bar_visible(self._chrome_shown(model.show_evaluation_bar))
+        if hasattr(model, "show_material_widget"):
+            self.set_material_widget_visible(self._chrome_shown(model.show_material_widget))
+        if hasattr(model, "show_game_tags_widget"):
+            self.set_game_tags_widget_visible(self._chrome_shown(model.show_game_tags_widget))
+        if hasattr(model, "show_castling_rights_widget"):
+            self.set_castling_rights_widget_visible(self._chrome_shown(model.show_castling_rights_widget))
+        self._refresh_clock_widgets()
+        self._reflow_chrome()
+        self.update()
 
     def _refresh_clock_widgets(self) -> None:
         """Update clock readings and hide both widgets when the game has no clock data."""
@@ -3750,24 +3924,14 @@ class ChessBoardWidget(QWidget):
 
         game = self._game_model.active_game if self._game_model is not None else None
         pgn = (getattr(game, "pgn", None) or "") if game is not None else ""
-        if pgn != self._clock_pgn:
-            self._clock_pgn = pgn
-            self._clock_parsed_game = chess.pgn.read_game(io.StringIO(pgn)) if pgn.strip() else None
-            self._clock_game_data = (
-                parse_game_clocks_from_game(self._clock_parsed_game)
-                if self._clock_parsed_game is not None
-                else None
-            )
-
-        has_data = bool(self._clock_game_data is not None and self._clock_game_data.has_clock_data())
         path = self._game_model.get_active_path() if self._game_model is not None else ()
-        snapshot = None
-        if has_data and self._clock_parsed_game is not None:
-            snapshot = clock_snapshot_at_path(self._clock_parsed_game, path)
+        display = self._clock_cache.display_for(pgn, path)
+        has_data = display.has_data
+        snapshot = display.snapshot
         self._clock_snapshot = snapshot
 
-        show_clk = bool(has_data and self._clock_game_data.shows_remaining())
-        show_emt = bool(has_data and self._clock_game_data.shows_elapsed())
+        show_clk = display.show_clk
+        show_emt = display.show_emt
         before = (
             white.isVisible(),
             black.isVisible(),
@@ -5056,4 +5220,56 @@ class _ChromeDropOverlay(QWidget):
         if not painter.isActive():
             return
         self._board._paint_chrome_drop_indicator(painter)
+
+
+class _ChromeDragHint(QWidget):
+    """Small drag hint that stays off the 3D OpenGL surface except for the label."""
+
+    def __init__(self, board: ChessBoardWidget, kind: str) -> None:
+        super().__init__(board)
+        self._board = board
+        self._kind = kind
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.hide()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        if not painter.isActive():
+            return
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        board = self._board
+        red, green, blue = board._drop_outline_color
+        if self._kind == "preview":
+            painter.setPen(
+                QPen(
+                    QColor(red, green, blue, board._drop_outline_border_alpha),
+                    board._drop_outline_border_width,
+                    Qt.PenStyle.DashLine,
+                )
+            )
+            painter.setBrush(QBrush(QColor(red, green, blue, board._drop_outline_fill_alpha)))
+            painter.drawRoundedRect(
+                QRectF(self.rect()).adjusted(1, 1, -1, -1),
+                board._drop_outline_radius,
+                board._drop_outline_radius,
+            )
+            return
+        if self._kind == "source":
+            painter.fillRect(self.rect(), QColor(0, 0, 0, board._drop_source_dim_alpha))
+            return
+        widget_id = board._chrome_drag_widget_id
+        if not widget_id:
+            return
+        label = WIDGET_LABELS.get(widget_id, widget_id)
+        painter.setPen(
+            QPen(QColor(red, green, blue, board._drop_label_border_alpha), board._drop_label_border_width)
+        )
+        label_bg = board._drop_label_background
+        painter.setBrush(QBrush(QColor(label_bg[0], label_bg[1], label_bg[2], 255)))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), board._drop_label_radius, board._drop_label_radius)
+        text = board._drop_label_text_color
+        painter.setPen(QPen(QColor(text[0], text[1], text[2])))
+        painter.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), label)
 

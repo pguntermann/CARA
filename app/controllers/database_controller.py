@@ -1467,6 +1467,102 @@ class DatabaseController:
             QApplication.processEvents()
             return (False, f"Error importing games: {str(e)}", None)
     
+    def column_widths_config(self) -> Dict[str, Any]:
+        """Return theme ``column_widths`` map for database table defaults."""
+        ui_config = self.config.get("ui", {})
+        panel_config = ui_config.get("panels", {}).get("database", {})
+        widths = panel_config.get("table", {}).get("column_widths", {})
+        return widths if isinstance(widths, dict) else {}
+
+    def get_column_layout(
+        self, identifier: Optional[str], *, force_global: bool = False
+    ) -> Dict[str, Any]:
+        """Return the persisted, normalized column layout for a tab identifier."""
+        from app.services.database_table_columns import normalize_database_table_columns
+        from app.services.user_settings_service import UserSettingsService
+
+        settings = UserSettingsService.get_instance()
+        if force_global:
+            layout = settings.get_database_table_columns()
+        else:
+            layout = settings.get_database_table_columns_for_identifier(identifier)
+        return normalize_database_table_columns(
+            layout, widths_config=self.column_widths_config()
+        )
+
+    def has_file_column_layout(self, identifier: Optional[str]) -> bool:
+        """True when this file path has a per-file column override."""
+        from app.services.user_settings_service import UserSettingsService
+
+        return UserSettingsService.get_instance().has_database_table_columns_for_path(
+            identifier
+        )
+
+    def save_global_column_layout(self, captured: Dict[str, Any]) -> Dict[str, Any]:
+        """Sanitize, merge, and persist a captured layout as the global default."""
+        from app.services.database_table_columns import (
+            merge_dynamic_column_prefs,
+            sanitize_layout_for_persist,
+        )
+        from app.services.user_settings_service import UserSettingsService
+
+        widths = self.column_widths_config()
+        layout = sanitize_layout_for_persist(captured, widths_config=widths)
+        settings = UserSettingsService.get_instance()
+        layout = merge_dynamic_column_prefs(
+            layout, settings.get_database_table_columns(), widths_config=widths
+        )
+        settings.set_database_table_columns(layout)
+        return layout
+
+    def restore_default_column_layout(self) -> Dict[str, Any]:
+        """Reset the stored global layout to application factory defaults."""
+        from app.services.database_table_columns import default_database_table_columns
+        from app.services.user_settings_service import UserSettingsService
+
+        factory = default_database_table_columns(self.column_widths_config())
+        UserSettingsService.get_instance().set_database_table_columns(factory)
+        return factory
+
+    def save_file_column_layout(
+        self, identifier: str, captured: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Sanitize, merge, and persist a captured layout as a per-file override."""
+        from app.services.database_table_columns import (
+            merge_dynamic_column_prefs,
+            sanitize_layout_for_persist,
+        )
+        from app.services.user_settings_service import UserSettingsService
+
+        widths = self.column_widths_config()
+        layout = sanitize_layout_for_persist(captured, widths_config=widths)
+        settings = UserSettingsService.get_instance()
+        previous = None
+        if settings.has_database_table_columns_for_path(str(identifier)):
+            previous = settings.get_database_table_columns_for_identifier(str(identifier))
+        layout = merge_dynamic_column_prefs(layout, previous, widths_config=widths)
+        settings.set_database_table_columns_for_path(identifier, layout)
+        return layout
+
+    def remove_file_column_layout(
+        self, identifier: str, file_path: Optional[str] = None
+    ) -> None:
+        """Remove a file's column override."""
+        from app.services.user_settings_service import UserSettingsService
+
+        settings = UserSettingsService.get_instance()
+        settings.remove_database_table_columns_for_path(str(identifier))
+        if file_path and str(file_path) != str(identifier):
+            settings.remove_database_table_columns_for_path(str(file_path))
+
+    def remap_column_layout_path(self, old_path: str, new_path: str) -> None:
+        """Move a per-file column override to a new path after Save As / rename."""
+        from app.services.user_settings_service import UserSettingsService
+
+        UserSettingsService.get_instance().remap_database_table_columns_path(
+            str(old_path), str(new_path)
+        )
+
     def highlight_rows(self, database: DatabaseModel, row_indices: List[int]) -> None:
         """Request highlighting of rows in the database panel.
         

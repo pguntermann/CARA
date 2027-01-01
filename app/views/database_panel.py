@@ -90,7 +90,8 @@ class DatabasePanel(QWidget):
                  on_copy_selected_games: Optional[Callable[[DatabaseModel, List[int]], None]] = None,
                  on_cut_selected_games: Optional[Callable[[DatabaseModel, List[int]], None]] = None,
                  on_paste_games: Optional[Callable[[DatabaseModel], None]] = None,
-                 on_clear_game_tags_selected: Optional[Callable[[DatabaseModel, List[int]], None]] = None) -> None:
+                 on_clear_game_tags_selected: Optional[Callable[[DatabaseModel, List[int]], None]] = None,
+                 database_controller=None) -> None:
         """Initialize the database panel.
 
         Args:
@@ -111,9 +112,11 @@ class DatabasePanel(QWidget):
             on_cut_selected_games: Optional callback(model, selected_indices) for Cut selected Games.
             on_paste_games: Optional callback(model) for Paste Game(s) into this database.
             on_clear_game_tags_selected: Optional callback(model, selected_indices) to clear CARA game tags.
+            database_controller: Optional DatabaseController for column-layout persistence.
         """
         super().__init__()
         self.config = config
+        self._database_controller = database_controller
         self._panel_model: Optional[DatabasePanelModel] = None
         self._on_row_double_click = on_row_double_click
         self._on_add_tab_clicked = on_add_tab_clicked
@@ -147,6 +150,33 @@ class DatabasePanel(QWidget):
         # Connect to panel model if provided
         if panel_model:
             self.set_panel_model(panel_model)
+
+    def set_database_controller(self, database_controller) -> None:
+        """Attach the database controller used for column-layout persistence."""
+        self._database_controller = database_controller
+
+    def _persisted_column_layout(
+        self, identifier: Optional[str], *, force_global: bool = False
+    ) -> Dict[str, Any]:
+        """Return the persisted column layout for a tab, or theme defaults."""
+        controller = getattr(self, "_database_controller", None)
+        if controller is not None:
+            return controller.get_column_layout(identifier, force_global=force_global)
+        from app.services.database_table_columns import (
+            default_database_table_columns,
+            normalize_database_table_columns,
+        )
+
+        return normalize_database_table_columns(
+            default_database_table_columns(self._theme_column_widths_config()),
+            widths_config=self._theme_column_widths_config(),
+        )
+
+    def _has_file_column_layout(self, identifier: Optional[str]) -> bool:
+        controller = getattr(self, "_database_controller", None)
+        if controller is None:
+            return False
+        return bool(controller.has_file_column_layout(identifier))
     
     def _setup_ui(self) -> None:
         """Setup the database panel UI."""
@@ -447,11 +477,8 @@ class DatabasePanel(QWidget):
         if not self._on_close_database and not self._on_close_all_but_database:
             return
         from app.views.menus.database_panel_context_menus import build_database_tab_context_menu
-        from app.services.user_settings_service import UserSettingsService
 
-        has_file_settings = UserSettingsService.get_instance().has_database_table_columns_for_path(
-            identifier
-        )
+        has_file_settings = self._has_file_column_layout(identifier)
         ctx = build_database_tab_context_menu(
             self,
             include_close=True,
@@ -509,24 +536,15 @@ class DatabasePanel(QWidget):
             DATABASE_TABLE_COLUMNS,
             dynamic_columns_for_model,
             effective_visibility_for_tab,
-            normalize_database_table_columns,
             resolve_column,
         )
-        from app.services.user_settings_service import UserSettingsService
 
         model = table.model()
         if model is None:
             return
         header = table.horizontalHeader()
         is_search = identifier == "search_results"
-        settings = UserSettingsService.get_instance()
-        if force_global:
-            layout = settings.get_database_table_columns()
-        else:
-            layout = settings.get_database_table_columns_for_identifier(identifier)
-        layout = normalize_database_table_columns(
-            layout, widths_config=self._theme_column_widths_config()
-        )
+        layout = self._persisted_column_layout(identifier, force_global=force_global)
         visibility = effective_visibility_for_tab(
             layout, is_search_results=is_search, model=model
         )
@@ -684,73 +702,6 @@ class DatabasePanel(QWidget):
             widths_config=self._theme_column_widths_config(),
         )
 
-    def _sanitize_layout_for_persist(self, layout: Dict[str, Any]) -> Dict[str, Any]:
-        """Keep system / search-only columns out of user-persisted visibility."""
-        from app.services.database_table_columns import (
-            DATABASE_TABLE_COLUMNS,
-            normalize_database_table_columns,
-        )
-
-        columns = layout.get("columns") if isinstance(layout.get("columns"), dict) else {}
-        cleaned = {k: dict(v) if isinstance(v, dict) else v for k, v in columns.items()}
-        for col in DATABASE_TABLE_COLUMNS:
-            entry = cleaned.get(col.id)
-            if not isinstance(entry, dict):
-                entry = {"visible": False, "width": 100}
-                cleaned[col.id] = entry
-            if col.system_hidden or col.search_results_only:
-                entry["visible"] = False
-        return normalize_database_table_columns(
-            {"columns": cleaned, "column_order": layout.get("column_order")},
-            widths_config=self._theme_column_widths_config(),
-        )
-
-    def _merge_dynamic_column_prefs(
-        self, captured: Dict[str, Any], previous: Optional[Dict[str, Any]]
-    ) -> Dict[str, Any]:
-        """Keep previously saved ``hdr_*`` prefs not present on the current table.
-
-        Saving global settings from a file that lacks some headers must not wipe
-        visibility prefs for headers that appear in other databases.
-        """
-        from app.services.database_table_columns import (
-            normalize_database_table_columns,
-            parse_dynamic_header_tag,
-        )
-
-        if not isinstance(previous, dict):
-            return captured
-        prev_cols = previous.get("columns") if isinstance(previous.get("columns"), dict) else {}
-        cap_cols = captured.get("columns") if isinstance(captured.get("columns"), dict) else {}
-        merged_cols = {k: dict(v) if isinstance(v, dict) else v for k, v in cap_cols.items()}
-        for key, entry in prev_cols.items():
-            sid = str(key)
-            if parse_dynamic_header_tag(sid) is None:
-                continue
-            if sid not in merged_cols and isinstance(entry, dict):
-                merged_cols[sid] = dict(entry)
-
-        order: List[str] = []
-        for item in captured.get("column_order") or []:
-            sid = str(item)
-            if sid in merged_cols and sid not in order:
-                order.append(sid)
-        prev_order = previous.get("column_order") if isinstance(previous.get("column_order"), list) else []
-        for item in prev_order:
-            sid = str(item)
-            if parse_dynamic_header_tag(sid) is None:
-                continue
-            if sid in merged_cols and sid not in order:
-                order.append(sid)
-        for sid in merged_cols:
-            if sid not in order:
-                order.append(sid)
-
-        return normalize_database_table_columns(
-            {"columns": merged_cols, "column_order": order},
-            widths_config=self._theme_column_widths_config(),
-        )
-
     def _on_database_column_moved(
         self, table: QTableView, _logical: int, _old_vis: int, _new_vis: int
     ) -> None:
@@ -846,21 +797,15 @@ class DatabasePanel(QWidget):
             return
         from app.services.database_table_columns import (
             effective_visibility_for_tab,
-            normalize_database_table_columns,
             resolve_column_by_logical,
         )
-        from app.services.user_settings_service import UserSettingsService
 
         model = table.model()
         if model is None:
             return
         header = table.horizontalHeader()
         is_search = identifier == "search_results"
-        settings = UserSettingsService.get_instance()
-        layout = normalize_database_table_columns(
-            settings.get_database_table_columns_for_identifier(identifier),
-            widths_config=self._theme_column_widths_config(),
-        )
+        layout = self._persisted_column_layout(identifier)
         visibility = effective_visibility_for_tab(
             layout, is_search_results=is_search, model=model
         )
@@ -1056,16 +1001,11 @@ class DatabasePanel(QWidget):
         if table is None:
             return
         from app.services.progress_service import ProgressService
-        from app.services.user_settings_service import UserSettingsService
 
-        layout = self._sanitize_layout_for_persist(
-            self._capture_column_layout_from_table(table)
-        )
-        settings = UserSettingsService.get_instance()
-        layout = self._merge_dynamic_column_prefs(
-            layout, settings.get_database_table_columns()
-        )
-        settings.set_database_table_columns(layout)
+        controller = getattr(self, "_database_controller", None)
+        if controller is None:
+            return
+        controller.save_global_column_layout(self._capture_column_layout_from_table(table))
         ProgressService.get_instance().set_status(
             "Saved column settings as global default"
         )
@@ -1076,13 +1016,12 @@ class DatabasePanel(QWidget):
         Per-file overrides are kept. Open tabs that are not using a per-file
         override are refreshed to the factory global.
         """
-        from app.services.database_table_columns import default_database_table_columns
         from app.services.progress_service import ProgressService
-        from app.services.user_settings_service import UserSettingsService
 
-        settings = UserSettingsService.get_instance()
-        factory = default_database_table_columns(self._theme_column_widths_config())
-        settings.set_database_table_columns(factory)
+        controller = getattr(self, "_database_controller", None)
+        if controller is None:
+            return
+        controller.restore_default_column_layout()
         self._refresh_tabs_using_global_column_layout()
         ProgressService.get_instance().set_status(
             "Restored default column settings"
@@ -1090,15 +1029,12 @@ class DatabasePanel(QWidget):
 
     def _refresh_tabs_using_global_column_layout(self) -> None:
         """Re-apply column layout on open tabs that have no per-file override."""
-        from app.services.user_settings_service import UserSettingsService
-
-        settings = UserSettingsService.get_instance()
         for tab_info in self._tab_models.values():
             table = tab_info.get("table")
             identifier = tab_info.get("identifier")
             if table is None:
                 continue
-            if identifier and settings.has_database_table_columns_for_path(identifier):
+            if identifier and self._has_file_column_layout(identifier):
                 continue
             self._apply_column_layout_to_table(table, identifier)
 
@@ -1112,17 +1048,13 @@ class DatabasePanel(QWidget):
         if table is None or not identifier or identifier in ("clipboard", "search_results"):
             return
         from app.services.progress_service import ProgressService
-        from app.services.user_settings_service import UserSettingsService
 
-        layout = self._sanitize_layout_for_persist(
-            self._capture_column_layout_from_table(table)
+        controller = getattr(self, "_database_controller", None)
+        if controller is None:
+            return
+        controller.save_file_column_layout(
+            str(identifier), self._capture_column_layout_from_table(table)
         )
-        settings = UserSettingsService.get_instance()
-        previous = None
-        if settings.has_database_table_columns_for_path(str(identifier)):
-            previous = settings.get_database_table_columns_for_identifier(str(identifier))
-        layout = self._merge_dynamic_column_prefs(layout, previous)
-        settings.set_database_table_columns_for_path(identifier, layout)
         ProgressService.get_instance().set_status(
             "Saved column settings for this file"
         )
@@ -1137,14 +1069,11 @@ class DatabasePanel(QWidget):
         if table is None or not identifier or identifier in ("clipboard", "search_results"):
             return
         from app.services.progress_service import ProgressService
-        from app.services.user_settings_service import UserSettingsService
 
-        settings = UserSettingsService.get_instance()
-        settings.remove_database_table_columns_for_path(str(identifier))
-        # Also try file_path in case identifier and path strings diverge.
-        file_path = tab_info.get("file_path")
-        if file_path and str(file_path) != str(identifier):
-            settings.remove_database_table_columns_for_path(str(file_path))
+        controller = getattr(self, "_database_controller", None)
+        if controller is None:
+            return
+        controller.remove_file_column_layout(str(identifier), tab_info.get("file_path"))
         self._apply_column_layout_to_table(table, identifier, force_global=True)
         ProgressService.get_instance().set_status(
             "Removed column settings for this file"
@@ -2144,11 +2073,11 @@ class DatabasePanel(QWidget):
             if old_identifier and old_identifier not in ("clipboard", "search_results"):
                 self._tab_models[tab_index]["identifier"] = file_path
                 try:
-                    from app.services.user_settings_service import UserSettingsService
-
-                    UserSettingsService.get_instance().remap_database_table_columns_path(
-                        str(old_identifier), str(file_path)
-                    )
+                    controller = getattr(self, "_database_controller", None)
+                    if controller is not None:
+                        controller.remap_column_layout_path(
+                            str(old_identifier), str(file_path)
+                        )
                 except Exception:
                     pass
             # Update tab label with new file name

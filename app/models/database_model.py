@@ -755,44 +755,9 @@ class DatabaseModel(QAbstractTableModel):
         Used as a fallback when hashes were not provided by the PGN loader.
         """
         try:
-            import chess
-            import chess.pgn
-            from io import StringIO
-            from chess.polyglot import zobrist_hash
+            from app.services.pgn_service import PgnService
 
-            if not pgn_text or not str(pgn_text).strip():
-                return None
-            pgn_io = StringIO(pgn_text)
-            g = chess.pgn.read_game(pgn_io)
-            if g is None:
-                return None
-            board = g.board()
-            hashes: List[int] = [int(zobrist_hash(board))]
-            # fuzzy: ignore castling/ep
-            cr0 = getattr(board, "castling_rights", 0)
-            ep0 = getattr(board, "ep_square", None)
-            try:
-                board.castling_rights = 0
-                board.ep_square = None
-                hashes_fuzzy: List[int] = [int(zobrist_hash(board))]
-            finally:
-                board.castling_rights = cr0
-                board.ep_square = ep0
-            node = g
-            while node.variations:
-                node = node.variation(0)
-                board.push(node.move)
-                hashes.append(int(zobrist_hash(board)))
-                cr0 = getattr(board, "castling_rights", 0)
-                ep0 = getattr(board, "ep_square", None)
-                try:
-                    board.castling_rights = 0
-                    board.ep_square = None
-                    hashes_fuzzy.append(int(zobrist_hash(board)))
-                finally:
-                    board.castling_rights = cr0
-                    board.ep_square = ep0
-            return (hashes, hashes_fuzzy)
+            return PgnService.compute_mainline_position_hashes_from_pgn(pgn_text)
         except Exception:
             return None
     

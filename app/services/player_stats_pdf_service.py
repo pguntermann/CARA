@@ -129,9 +129,9 @@ class PlayerStatsPDFService(BasePDFReportService):
         self,
         path: str | Path,
         *,
-        stats: Any,
-        patterns: Sequence[Any],
-        player_name: str,
+        stats: Any = None,
+        patterns: Sequence[Any] = (),
+        player_name: str = "Player",
         section_visibility: Optional[Dict[str, bool]] = None,
         profile_name: Optional[str] = None,
         top_games_summary: Optional[
@@ -142,8 +142,21 @@ class PlayerStatsPDFService(BasePDFReportService):
         opening_tree_summary_lines: Optional[List[str]] = None,
         opening_tree_data: Optional[Dict[str, Any]] = None,
         repeated_position_patterns: Optional[Sequence[Any]] = None,
+        report: Optional[Any] = None,
     ) -> Path:
         """Write the PDF report to ``path`` and return the resolved path."""
+        if report is not None:
+            stats = report.stats
+            patterns = report.patterns
+            player_name = report.player_name
+            section_visibility = report.section_visibility
+            profile_name = report.profile_name
+            top_games_summary = report.top_games_summary
+            games_by_performance = report.games_by_performance
+            significant_moves = report.significant_moves
+            opening_tree_summary_lines = report.opening_tree_summary_lines or None
+            opening_tree_data = report.opening_tree_data
+            repeated_position_patterns = report.repeated_position_patterns
         out = Path(path)
         if out.suffix.lower() != ".pdf":
             out = out.with_suffix(".pdf")
@@ -189,7 +202,7 @@ class PlayerStatsPDFService(BasePDFReportService):
     def _is_visible(
         self, section_id: str, section_visibility: Optional[Dict[str, bool]]
     ) -> bool:
-        return PlayerStatsTextFormatter._is_section_visible_for_export(
+        return PlayerStatsTextFormatter.is_section_visible_for_export(
             section_id, section_visibility
         )
 
@@ -1694,7 +1707,7 @@ class PlayerStatsPDFService(BasePDFReportService):
             tmp = _Tmp()
             tmp.accuracy_over_time = series
             tmp.trends_subcaption = subcaption
-            lines = PlayerStatsTextFormatter._format_accuracy_over_time(tmp)
+            lines = PlayerStatsTextFormatter.format_accuracy_over_time(tmp)
             if not lines:
                 return y
             return self._draw_text_section(
@@ -1871,7 +1884,7 @@ class PlayerStatsPDFService(BasePDFReportService):
                 legend.append((str(lab), color))
 
         if not series_list:
-            lines = PlayerStatsTextFormatter._format_move_quality_over_time(stats)
+            lines = PlayerStatsTextFormatter.format_move_quality_over_time(stats)
             if not lines:
                 return y
             return self._draw_text_section(
@@ -2033,7 +2046,7 @@ class PlayerStatsPDFService(BasePDFReportService):
                 legend.append((str(lab), color))
 
         if not series_list:
-            lines = PlayerStatsTextFormatter._format_acpl_phase_over_time(stats)
+            lines = PlayerStatsTextFormatter.format_acpl_phase_over_time(stats)
             if not lines:
                 return y
             return self._draw_text_section(
@@ -2641,109 +2654,13 @@ class PlayerStatsPDFService(BasePDFReportService):
             y += row_height
         return y + 6.0
 
-    @staticmethod
-    def _fmt_tree_acc(sum_v: float, count: int) -> str:
-        if count <= 0:
-            return "—"
-        return f"{sum_v / float(count):.1f}%"
-
-    @staticmethod
-    def _opening_node_label(san: str, node: Dict[str, Any]) -> str:
-        eco = node.get("eco")
-        name = node.get("opening_name")
-        if name and eco:
-            return f"{san} – {eco} ({name})"
-        if name:
-            return f"{san} – {name}"
-        if eco:
-            return f"{san} – {eco}"
-        return str(san)
-
     def _opening_tree_table_rows(
         self, tree_data: Optional[Dict[str, Any]]
     ) -> List[Tuple[int, bool, Tuple[str, str, str, str, str, str]]]:
         """Flatten first two plies of the opening tree into table rows."""
-        rows: List[Tuple[int, bool, Tuple[str, str, str, str, str, str]]] = []
-        if not isinstance(tree_data, dict):
-            return rows
-        children = tree_data.get("children") or {}
-        if not isinstance(children, dict) or not children:
-            return rows
+        from app.services.player_stats_report_data import opening_tree_table_rows
 
-        sorted_roots = sorted(
-            children.items(),
-            key=lambda kv: int(kv[1].get("games", 0) or 0) if isinstance(kv[1], dict) else 0,
-            reverse=True,
-        )
-        max_roots = max(1, self._max_tree_rows // 4)
-        max_replies = 3
-        for root_i, (san_root, root_node) in enumerate(sorted_roots):
-            if root_i >= max_roots or len(rows) >= self._max_tree_rows:
-                break
-            if not isinstance(root_node, dict):
-                continue
-            total = int(root_node.get("games", 0) or 0)
-            if total <= 0:
-                continue
-            white = int(root_node.get("white_games", 0) or 0)
-            black = int(root_node.get("black_games", 0) or 0)
-            g_sum = float(root_node.get("game_accuracy_sum", 0.0) or 0.0)
-            g_cnt = int(root_node.get("game_accuracy_count", 0) or 0)
-            p_sum = float(root_node.get("opening_accuracy_sum", 0.0) or 0.0)
-            p_cnt = int(root_node.get("opening_accuracy_count", 0) or 0)
-            rows.append(
-                (
-                    0,
-                    True,
-                    (
-                        self._opening_node_label(str(san_root), root_node),
-                        str(total),
-                        str(white),
-                        str(black),
-                        self._fmt_tree_acc(g_sum, g_cnt),
-                        self._fmt_tree_acc(p_sum, p_cnt),
-                    ),
-                )
-            )
-            replies = root_node.get("children") or {}
-            if not isinstance(replies, dict):
-                continue
-            sorted_replies = sorted(
-                replies.items(),
-                key=lambda kv: int(kv[1].get("games", 0) or 0)
-                if isinstance(kv[1], dict)
-                else 0,
-                reverse=True,
-            )
-            for reply_i, (san_reply, reply_node) in enumerate(sorted_replies):
-                if reply_i >= max_replies or len(rows) >= self._max_tree_rows:
-                    break
-                if not isinstance(reply_node, dict):
-                    continue
-                r_total = int(reply_node.get("games", 0) or 0)
-                if r_total <= 0:
-                    continue
-                r_white = int(reply_node.get("white_games", 0) or 0)
-                r_black = int(reply_node.get("black_games", 0) or 0)
-                rg_sum = float(reply_node.get("game_accuracy_sum", 0.0) or 0.0)
-                rg_cnt = int(reply_node.get("game_accuracy_count", 0) or 0)
-                rp_sum = float(reply_node.get("opening_accuracy_sum", 0.0) or 0.0)
-                rp_cnt = int(reply_node.get("opening_accuracy_count", 0) or 0)
-                rows.append(
-                    (
-                        1,
-                        False,
-                        (
-                            self._opening_node_label(str(san_reply), reply_node),
-                            str(r_total),
-                            str(r_white),
-                            str(r_black),
-                            self._fmt_tree_acc(rg_sum, rg_cnt),
-                            self._fmt_tree_acc(rp_sum, rp_cnt),
-                        ),
-                    )
-                )
-        return rows
+        return opening_tree_table_rows(tree_data, max_tree_rows=self._max_tree_rows)
 
     def _endgame_tree_table_rows(
         self, stats: Any
@@ -2988,7 +2905,7 @@ class PlayerStatsPDFService(BasePDFReportService):
         if not best and not worst:
             if top_games_summary is None:
                 return y
-            lines = PlayerStatsTextFormatter._format_top_games(*top_games_summary)
+            lines = PlayerStatsTextFormatter.format_top_games(*top_games_summary)
             return self._draw_text_section(
                 painter,
                 writer,

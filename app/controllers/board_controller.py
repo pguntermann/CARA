@@ -104,6 +104,14 @@ class BoardController:
         """Toggle the visibility of move classification icons (badges) on the board."""
         self.board_model.toggle_move_classification_icons_visibility()
 
+    def toggle_use_3d_board(self) -> None:
+        """Toggle between the 2D and 3D board views."""
+        self.board_model.toggle_use_3d_board()
+
+    def toggle_focus_mode(self) -> None:
+        """Toggle Focus Mode for the board view."""
+        self.board_model.toggle_focus_mode()
+
     def toggle_evaluation_bar_visibility(self) -> None:
         """Toggle the visibility of evaluation bar."""
         self.board_model.toggle_evaluation_bar_visibility()

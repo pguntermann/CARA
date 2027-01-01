@@ -6,6 +6,7 @@ import unittest
 
 from app.config.config_loader import ConfigLoader
 from app.services.clock_time_service import (
+    BoardClockCache,
     clock_snapshot_from_pgn,
     format_clock_time,
     parse_game_clocks,
@@ -184,6 +185,22 @@ class TestClockTimeService(unittest.TestCase):
         self.assertAlmostEqual(snapshot.white_clk, 1 * 3600 + 59 * 60)
         self.assertIsNone(snapshot.black_clk)
         self.assertAlmostEqual(snapshot.black_emt, 11)
+
+    def test_board_clock_cache_reuses_parsed_game_for_path_changes(self) -> None:
+        cache = BoardClockCache()
+        start = cache.display_for(_BOTH, ())
+        after_white = cache.display_for(_BOTH, (0,))
+        self.assertTrue(start.has_data)
+        self.assertTrue(start.show_clk)
+        self.assertTrue(start.show_emt)
+        self.assertIsNotNone(start.snapshot)
+        self.assertTrue(start.snapshot.white_to_move)
+        self.assertAlmostEqual(after_white.snapshot.white_clk, 4 * 60 + 58.3)
+        self.assertFalse(after_white.snapshot.white_to_move)
+
+        plain = cache.display_for("1. e4 e5 *", ())
+        self.assertFalse(plain.has_data)
+        self.assertIsNone(plain.snapshot)
 
     def test_format_uses_config_rules(self) -> None:
         self.assertEqual(format_clock_time(None, self.format_config), self.format_config["missing_value"])

@@ -28,17 +28,26 @@ def _configure_multiprocessing_for_qt_gui() -> None:
 _configure_multiprocessing_for_qt_gui()
 
 
+def _linux_session_is_wayland() -> bool:
+    """Return True when Qt is likely to use the native Wayland platform plugin."""
+    if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland":
+        return True
+    return bool((os.environ.get("WAYLAND_DISPLAY") or "").strip())
+
+
 def _configure_linux_frozen_runtime() -> None:
-    """Mitigate GLib/GIO plugin mismatch and GNOME Wayland issues when frozen.
+    """Mitigate GLib/GIO plugin mismatch and Wayland issues when frozen.
 
     System GIO modules under /usr/lib/.../gio/modules expect the distro GLib; a bundled
     older GLib causes undefined-symbol failures.
 
-    On GNOME Wayland, prefer xcb (XWayland): native Wayland in some VMs fails with
-    missing window frames and/or "EGL not available". Xcb helpers sit beside
-    libQt6XcbQpa. libxkbcommon* uses the system library when present; otherwise a
-    private fallback tree is preloaded (with matching XLOCALEDIR) so minimal Fedora
-    can still use xcb without putting Ubuntu libxkbcommon on rolling-distro RPATH.
+    On Wayland, prefer xcb (XWayland): native Wayland with the bundled Qt 6.7 can fail
+    to present the main window ("eglSwapBuffers failed ... surface: 0x0"), including
+    after OpenGL is used. Xcb helpers sit beside libQt6XcbQpa. libxkbcommon* uses the
+    system library when present; otherwise a private fallback tree is preloaded (with
+    matching XLOCALEDIR) so minimal Fedora can still use xcb without putting Ubuntu
+    libxkbcommon on rolling-distro RPATH. QT_QPA_PLATFORM stays unchanged when the
+    user already set it, so native Wayland can still be requested explicitly.
     """
     if not getattr(sys, "frozen", False):
         return
@@ -48,10 +57,7 @@ def _configure_linux_frozen_runtime() -> None:
     os.environ.pop("GIO_MODULE_DIR", None)
     os.environ.setdefault("GIO_USE_VFS", "local")
 
-    if os.environ.get("XDG_SESSION_TYPE", "").lower() != "wayland":
-        return
-    desktop = (os.environ.get("XDG_CURRENT_DESKTOP") or "").upper()
-    if "GNOME" not in desktop:
+    if not _linux_session_is_wayland():
         return
 
     import ctypes

@@ -111,11 +111,16 @@ def build_game_clock_stats(
     config: Mapping[str, Any],
     summary_service: GameSummaryService,
     game_index: int,
+    parsed_game: Optional[chess.pgn.Game] = None,
 ) -> Optional[GameClockStats]:
     """Build per-move clock samples for one analyzed game, or None without clock data."""
-    if not (pgn or "").strip() or not moves:
+    if not moves:
         return None
-    game = chess.pgn.read_game(io.StringIO(pgn))
+    game = parsed_game
+    if game is None:
+        if not (pgn or "").strip():
+            return None
+        game = chess.pgn.read_game(io.StringIO(pgn))
     if game is None:
         return None
     clock_data = parse_game_clocks_from_game(game)

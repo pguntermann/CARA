@@ -46,9 +46,14 @@ The user settings persistence system follows a **singleton service pattern** wit
 - Loads profiles from `UserSettingsService` at startup
 - Saves profiles through service when user explicitly saves
 
+**UserSettingsController** (`app/controllers/user_settings_controller.py`):
+- Applies persisted settings to the main window at startup and after a theme rebuild
+- Collects PGN, game-analysis, and related window state on exit
+- Delegates persistence to `AppController.save_user_settings()` and `UserSettingsService`
+
 **MainWindow** (`app/main_window.py`):
-- Loads and saves board/PGN visibility settings at startup/exit
-- Manages menu bar integration for settings
+- Composes widgets and wires menu/view callbacks
+- Asks `UserSettingsController` to load settings at startup and save them on exit
 - Handles application lifecycle (saves all settings on exit)
 
 ### Component Interactions
@@ -62,7 +67,7 @@ The user settings persistence system follows a **singleton service pattern** wit
    - Saves to disk if migration added settings
 3. `ColumnProfileController` is initialized and calls `_load_settings()`
 4. Controller gets settings from service (from memory) and loads into `ColumnProfileModel`
-5. `MainWindow._load_user_settings()` loads board/PGN visibility from model
+5. `UserSettingsController.apply_to_window()` loads board/PGN visibility from model
 6. Settings applied to domain models (`BoardModel`, etc.)
 7. Views observe model signals and update UI
 
@@ -75,8 +80,8 @@ The user settings persistence system follows a **singleton service pattern** wit
 
 **Persistence Flow (Explicit Save)**:
 1. User clicks "Save Profile" or application exits
-2. `ColumnProfileController.save_settings()` or `MainWindow._save_user_settings()` called
-3. Controller/Window collects current state from models/views
+2. `ColumnProfileController.save_settings()` or `UserSettingsController.collect_and_save_from_window()` called
+3. Controller collects current state from models/views
 4. Calls `UserSettingsService.update_*()` methods to update model
 5. Calls `UserSettingsService.save()` to write model state to disk
 6. File is written to `user_settings.json` (UTF-8, 2-space indentation)

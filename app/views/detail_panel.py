@@ -43,7 +43,8 @@ class DetailPanel(QWidget):
                  ai_chat_controller = None,
                  game_summary_controller = None,
                  player_stats_controller = None,
-                 metadata_controller = None) -> None:
+                 metadata_controller = None,
+                 opening_explorer_controller = None) -> None:
         """Initialize the detail panel.
         
         Args:
@@ -69,6 +70,7 @@ class DetailPanel(QWidget):
         self._game_summary_controller = game_summary_controller
         self._player_stats_controller = player_stats_controller
         self._metadata_controller = metadata_controller
+        self._opening_explorer_controller = opening_explorer_controller
         self._database_panel = None  # Will be set from MainWindow after database_panel is created
         self._setup_ui()
         
@@ -310,6 +312,7 @@ class DetailPanel(QWidget):
             game_model=self._game_model,
             game_controller=self._game_controller,
             opening_service=opening_service,
+            explorer_controller=self._opening_explorer_controller,
         )
         self.tab_widget.addTab(self.opening_explorer_view, "Opening Explorer")
         

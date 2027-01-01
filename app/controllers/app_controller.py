@@ -23,6 +23,7 @@ from app.controllers.positional_heatmap_controller import PositionalHeatmapContr
 from app.controllers.annotation_controller import AnnotationController
 from app.controllers.ai_chat_controller import AIChatController
 from app.controllers.game_summary_controller import GameSummaryController
+from app.controllers.opening_explorer_controller import OpeningExplorerController
 from app.controllers.player_stats_controller import PlayerStatsController
 from app.controllers.metadata_controller import MetadataController
 from app.controllers.search_controller import SearchController
@@ -30,6 +31,7 @@ from app.controllers.notes_controller import NotesController
 from app.services.version_check_service import VersionCheckService
 from app.controllers.debug_controller import DebugController
 from app.controllers.menu_options_sync_controller import MenuOptionsSyncController
+from app.controllers.user_settings_controller import UserSettingsController
 
 
 class AppController:
@@ -62,6 +64,12 @@ class AppController:
         
         # Initialize game controller (depends on board controller)
         self.game_controller = GameController(config, self.board_controller)
+        self.opening_explorer_controller = OpeningExplorerController(
+            config,
+            self.game_controller.get_game_model(),
+            self.game_controller,
+            self.game_controller.opening_service,
+        )
 
         # Initialize notes controller (depends on game controller)
         self.notes_controller = NotesController(config, self.game_controller)
@@ -192,6 +200,9 @@ class AppController:
             config,
             self.user_settings_service.get_model(),
         )
+
+        # Apply and collect main-window user settings.
+        self.user_settings_controller = UserSettingsController(config)
         
         # Connect evaluation to board position changes
         self._connect_evaluation_to_board()
@@ -228,6 +239,7 @@ class AppController:
             "search_controller",
             "debug_controller",
             "menu_options_sync_controller",
+            "user_settings_controller",
         ):
             obj = getattr(self, attr, None)
             if obj is not None and hasattr(obj, "set_config"):
@@ -310,6 +322,22 @@ class AppController:
         # Show status message
         is_flipped = self.board_controller.get_board_model().is_flipped
         status = "Board flipped (rotated 180°)" if is_flipped else "Board unflipped (normal orientation)"
+        self.set_status(status)
+
+    def toggle_3d_board(self) -> None:
+        """Toggle between the 2D and 3D chessboard views."""
+        self.board_controller.toggle_use_3d_board()
+        use_3d = self.board_controller.get_board_model().use_3d_board
+        self._update_board_visibility_setting("use_3d_board", use_3d)
+        status = "3D board shown" if use_3d else "2D board shown"
+        self.set_status(status)
+
+    def toggle_focus_mode(self) -> None:
+        """Toggle Focus Mode, which hides board chrome and the game-info header."""
+        self.board_controller.toggle_focus_mode()
+        focus_mode = self.board_controller.get_board_model().focus_mode
+        self._update_board_visibility_setting("focus_mode", focus_mode)
+        status = "Focus Mode on" if focus_mode else "Focus Mode off"
         self.set_status(status)
 
     def _update_board_visibility_setting(self, key: str, value: Any) -> None:
@@ -964,6 +992,10 @@ class AppController:
     def get_game_summary_controller(self) -> GameSummaryController:
         """Get the game summary controller."""
         return self.game_summary_controller
+
+    def get_opening_explorer_controller(self) -> OpeningExplorerController:
+        """Get the Opening Explorer controller."""
+        return self.opening_explorer_controller
     
     def get_metadata_controller(self) -> MetadataController:
         """Get the metadata controller.
@@ -1004,6 +1036,14 @@ class AppController:
             The MenuOptionsSyncController instance.
         """
         return self.menu_options_sync_controller
+
+    def get_user_settings_controller(self) -> UserSettingsController:
+        """Get the user settings apply/collect controller.
+
+        Returns:
+            The UserSettingsController instance.
+        """
+        return self.user_settings_controller
     
     def set_moves_list_model(self, moves_list_model) -> None:
         """Set the moves list model for game analysis controller.
@@ -1414,6 +1454,7 @@ class AppController:
             "show_game_tags_widget": board_model.show_game_tags_widget,
             "widget_layout": board_model.widget_layout,
             "lock_widget_layout": board_model.lock_widget_layout,
+            "focus_mode": board_model.focus_mode,
         })
         
         # Update PGN visibility settings through UserSettingsService

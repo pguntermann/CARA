@@ -27,6 +27,8 @@ def build_board_context_menu(mw: Any, *, parent: Optional[Any] = None) -> QMenu:
 
     _add_action_attr("rotate_action")
     _add_action_attr("enable_board_animations_action")
+    _add_action_attr("use_3d_board_action")
+    _add_action_attr("focus_mode_action")
     menu.addSeparator()
 
     _add_action_attr("opening_encyclopedia_action")

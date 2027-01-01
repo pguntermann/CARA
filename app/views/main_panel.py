@@ -161,6 +161,8 @@ class MainPanel(QWidget):
             try:
                 if hasattr(self._board_model, 'game_info_visibility_changed'):
                     self._board_model.game_info_visibility_changed.disconnect(self._on_game_info_visibility_changed)
+                if hasattr(self._board_model, "focus_mode_changed"):
+                    self._board_model.focus_mode_changed.disconnect(self._on_focus_mode_changed)
             except TypeError:
                 # Signal was not connected, ignore
                 pass
@@ -171,10 +173,12 @@ class MainPanel(QWidget):
         # Connect to model signals
         if model:
             model.game_info_visibility_changed.connect(self._on_game_info_visibility_changed)
+            if hasattr(model, "focus_mode_changed"):
+                model.focus_mode_changed.connect(self._on_focus_mode_changed)
             self._disconnect_board_layout_signals(model)
             self._connect_board_layout_signals(model)
             # Initialize with current visibility state
-            self._update_game_info_visibility(model.show_game_info)
+            self._apply_game_info_visibility()
     
     def _on_game_info_visibility_changed(self, show: bool) -> None:
         """Handle game info visibility change from model.
@@ -182,6 +186,17 @@ class MainPanel(QWidget):
         Args:
             show: True if game info should be visible, False otherwise.
         """
+        self._apply_game_info_visibility()
+
+    def _on_focus_mode_changed(self, _enabled: bool) -> None:
+        """Hide or restore the game-info header for Focus Mode."""
+        self._apply_game_info_visibility()
+
+    def _apply_game_info_visibility(self) -> None:
+        """Show the game-info header only when requested and Focus Mode is off."""
+        show = False
+        if self._board_model is not None:
+            show = self._board_model.chrome_visible(self._board_model.show_game_info)
         self._update_game_info_visibility(show)
     
     def _update_game_info_visibility(self, show: bool) -> None:
@@ -204,6 +219,7 @@ class MainPanel(QWidget):
             model.coordinates_visibility_changed,
             model.flip_state_changed,
             model.widget_layout_changed,
+            model.focus_mode_changed,
         ):
             try:
                 sig.connect(self._update_game_info_center_margins)
@@ -220,6 +236,7 @@ class MainPanel(QWidget):
             model.coordinates_visibility_changed,
             model.flip_state_changed,
             model.widget_layout_changed,
+            model.focus_mode_changed,
         ):
             try:
                 sig.disconnect(self._update_game_info_center_margins)

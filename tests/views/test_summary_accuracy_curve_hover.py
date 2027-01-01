@@ -15,7 +15,8 @@ from PyQt6.QtWidgets import QApplication
 from app.config.config_loader import ConfigLoader
 from app.models.moveslist_model import MoveData
 from app.services.game_summary_service import GameSummary, PhaseStatistics, PlayerStatistics
-from app.views.detail_summary_view import AccuracyCurveWidget, DetailSummaryView
+from app.views.detail_summary_view import DetailSummaryView
+from app.views.widgets.accuracy_curve_widget import AccuracyCurveWidget
 
 
 def _stats() -> PlayerStatistics:

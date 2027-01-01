@@ -1,6 +1,6 @@
 """Controller for managing database search operations."""
 
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from pathlib import Path
 
 from app.models.database_model import DatabaseModel, GameData
@@ -82,6 +82,127 @@ class SearchController:
         Used when opening pattern games in a Search Results tab (e.g. from Player Stats).
         """
         return self._create_search_results_model(matching_results)
+
+    def results_model_for_items(self, items: Optional[List]) -> Optional[DatabaseModel]:
+        """Build a search-results model from Player Stats game or move tuples.
+
+        Returns None when there is nothing to show.
+        """
+        if not items:
+            return None
+        return self.create_search_results_model(items)
+
+    def player_stats_config(self) -> Dict[str, Any]:
+        """Return the Player Stats panel config section."""
+        ui_config = self.config.get("ui", {}) if isinstance(self.config, dict) else {}
+        if not isinstance(ui_config, dict):
+            return {}
+        panels = ui_config.get("panels", {})
+        if not isinstance(panels, dict):
+            return {}
+        detail = panels.get("detail", {})
+        if not isinstance(detail, dict):
+            return {}
+        player_stats = detail.get("player_stats", {})
+        return player_stats if isinstance(player_stats, dict) else {}
+
+    def player_stats_results_model(
+        self,
+        stats_controller: Any,
+        source: str,
+        *,
+        pattern: Any = None,
+        day_ordinal: Optional[int] = None,
+        move_type: Optional[str] = None,
+        items: Optional[List] = None,
+    ) -> Optional[DatabaseModel]:
+        """Resolve Player Stats games/moves and build a search-results model."""
+        resolved = self._player_stats_items(
+            stats_controller,
+            source,
+            pattern=pattern,
+            day_ordinal=day_ordinal,
+            move_type=move_type,
+            items=items,
+        )
+        return self.results_model_for_items(resolved)
+
+    def _player_stats_items(
+        self,
+        stats_controller: Any,
+        source: str,
+        *,
+        pattern: Any = None,
+        day_ordinal: Optional[int] = None,
+        move_type: Optional[str] = None,
+        items: Optional[List] = None,
+    ) -> List:
+        """Return the game/move tuples that should populate a Player Stats search tab."""
+        if stats_controller is None:
+            return []
+        if source == "items":
+            return list(items or [])
+        if source == "pattern":
+            if not pattern or not getattr(pattern, "related_games", None):
+                return []
+            return list(stats_controller.get_pattern_games_with_sources(pattern) or [])
+        if source == "heatmap_day":
+            if day_ordinal is None:
+                return []
+            return list(
+                stats_controller.get_activity_heatmap_day_games_with_sources(int(day_ordinal)) or []
+            )
+        player_stats_config = self.player_stats_config()
+        top_games_config = player_stats_config.get("top_games", {})
+        if not isinstance(top_games_config, dict):
+            top_games_config = {}
+        if source == "best":
+            max_best = int(top_games_config.get("max_best", 3))
+            return list(stats_controller.get_top_best_games_with_sources(max_best) or [])
+        if source == "worst":
+            max_best = int(top_games_config.get("max_best", 3))
+            max_worst = int(top_games_config.get("max_worst", 3))
+            return list(
+                stats_controller.get_top_worst_games_with_sources(max_worst, max_best) or []
+            )
+        if source == "significant_moves":
+            return self._significant_move_items(stats_controller, move_type or "")
+        return []
+
+    def _significant_move_items(self, stats_controller: Any, move_type: str) -> List:
+        """Return significant-move tuples using configured display limits."""
+        player_stats_config = self.player_stats_config()
+        significant_config = player_stats_config.get("significant_moves", {})
+        if not isinstance(significant_config, dict):
+            significant_config = {}
+        if move_type == "brilliant":
+            cfg = significant_config.get("brilliant_moves") or player_stats_config.get(
+                "brilliant_moves", {}
+            )
+        elif move_type == "misses":
+            cfg = significant_config.get("misses", {})
+        elif move_type == "pressure_blunders":
+            cfg = significant_config["pressure_blunders"]
+        else:
+            cfg = significant_config.get("blunders", {})
+        if not isinstance(cfg, dict):
+            cfg = {}
+        max_moves = (
+            int(cfg.get("max_moves", 999))
+            if move_type != "pressure_blunders"
+            else int(cfg["max_moves"])
+        )
+        if move_type == "brilliant":
+            return list(
+                stats_controller.get_top_brilliant_moves_with_sources_and_ply(max_moves) or []
+            )
+        if move_type == "misses":
+            return list(stats_controller.get_top_misses_with_sources_and_ply(max_moves) or [])
+        if move_type == "pressure_blunders":
+            return list(
+                stats_controller.get_pressure_blunders_with_sources_and_ply(max_moves) or []
+            )
+        return list(stats_controller.get_top_blunders_with_sources_and_ply(max_moves) or [])
 
     def _get_databases_to_search(
         self,

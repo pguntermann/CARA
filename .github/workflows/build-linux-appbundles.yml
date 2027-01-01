@@ -162,6 +162,13 @@ jobs:
             ldd "$xcbqpa"
             exit 1
           fi
+          # Host C++ runtime must not shadow newer distro copies used by Mesa/GLX.
+          if find dist/CARA -type f \( -name 'libstdc++.so*' -o -name 'libgcc_s.so*' \) | grep -q .; then
+            echo "::error::Bundled libstdc++ / libgcc_s would shadow the host C++ runtime"
+            find dist/CARA -type f \( -name 'libstdc++.so*' -o -name 'libgcc_s.so*' \)
+            exit 1
+          fi
+          echo "OK: host C++ runtime left to the system"
 
       - name: Create Linux tar.gz
         shell: bash

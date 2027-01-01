@@ -438,3 +438,69 @@ def effective_visibility_for_tab(
     if not any(out[c.id] for c in DATABASE_TABLE_COLUMNS if not c.system_hidden):
         out["col_num"] = True
     return out
+
+
+def sanitize_layout_for_persist(
+    layout: Dict[str, Any],
+    *,
+    widths_config: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Keep system / search-only columns out of user-persisted visibility."""
+    columns = layout.get("columns") if isinstance(layout.get("columns"), dict) else {}
+    cleaned = {k: dict(v) if isinstance(v, dict) else v for k, v in columns.items()}
+    for col in DATABASE_TABLE_COLUMNS:
+        entry = cleaned.get(col.id)
+        if not isinstance(entry, dict):
+            entry = {"visible": False, "width": 100}
+            cleaned[col.id] = entry
+        if col.system_hidden or col.search_results_only:
+            entry["visible"] = False
+    return normalize_database_table_columns(
+        {"columns": cleaned, "column_order": layout.get("column_order")},
+        widths_config=widths_config,
+    )
+
+
+def merge_dynamic_column_prefs(
+    captured: Dict[str, Any],
+    previous: Optional[Dict[str, Any]],
+    *,
+    widths_config: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Keep previously saved ``hdr_*`` prefs not present on the current table.
+
+    Saving global settings from a file that lacks some headers must not wipe
+    visibility prefs for headers that appear in other databases.
+    """
+    if not isinstance(previous, dict):
+        return captured
+    prev_cols = previous.get("columns") if isinstance(previous.get("columns"), dict) else {}
+    cap_cols = captured.get("columns") if isinstance(captured.get("columns"), dict) else {}
+    merged_cols = {k: dict(v) if isinstance(v, dict) else v for k, v in cap_cols.items()}
+    for key, entry in prev_cols.items():
+        sid = str(key)
+        if parse_dynamic_header_tag(sid) is None:
+            continue
+        if sid not in merged_cols and isinstance(entry, dict):
+            merged_cols[sid] = dict(entry)
+
+    order: List[str] = []
+    for item in captured.get("column_order") or []:
+        sid = str(item)
+        if sid in merged_cols and sid not in order:
+            order.append(sid)
+    prev_order = previous.get("column_order") if isinstance(previous.get("column_order"), list) else []
+    for item in prev_order:
+        sid = str(item)
+        if parse_dynamic_header_tag(sid) is None:
+            continue
+        if sid in merged_cols and sid not in order:
+            order.append(sid)
+    for sid in merged_cols:
+        if sid not in order:
+            order.append(sid)
+
+    return normalize_database_table_columns(
+        {"columns": merged_cols, "column_order": order},
+        widths_config=widths_config,
+    )

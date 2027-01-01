@@ -30,16 +30,9 @@
             "numbered_markers": {
               "enabled": true
             },
-            "numbered_markers_2": {
-              "enabled": true
-            },
-            "numbered_markers_3": {
-              "enabled": true
-            },
             "min_moves_for_plan": 2
           },
           "evaluation_bar": {
-            "enabled": false,
             "max_depth_evaluation": 25,
             "update_interval_ms": 500,
             "default_threads_formula": {
@@ -312,13 +305,6 @@
               "max_moves": 999
             }
           },
-          "analysis_coverage": {
-            "show_banner": true,
-            "thresholds": {
-              "good_coverage_percent": 80,
-              "moderate_coverage_percent": 50
-            }
-          },
           "accuracy_distribution": {
             "enabled": true,
             "skew_exponents": {
@@ -358,13 +344,10 @@
             "thresholds": {
               "phase_blunder_percentage": 20.0,
               "tactical_miss_count": 2,
-              "opening_error_rate": 30.0,
               "high_cpl_threshold": 50.0,
               "missed_top3_threshold": 60.0,
-              "conversion_issue_threshold": 15.0,
               "winning_eval_threshold": 200.0,
               "losing_eval_threshold": -200.0,
-              "defensive_weakness_threshold": 20.0,
               "inaccuracy_rate_threshold": 25.0,
               "repeated_position_min_games_blunder": 2,
               "repeated_position_min_games_mistake": 2,
@@ -395,7 +378,6 @@
           },
           "accuracy_vs_progress_chart": {
             "enabled": true,
-            "progress_bins": 21,
             "show_bin_data_markers": true,
             "reverse_x": false,
             "x_ticks": [
@@ -468,10 +450,7 @@
               "player_phase_time": "Player",
               "opponent_phase_time": "Opponents",
               "accuracy_by_time_control": "Accuracy by time control",
-              "band": "Remaining clock",
               "moves": "Moves",
-              "accuracy": "Accuracy",
-              "opponent_accuracy": "Opponents",
               "average_cpl": "Average CPL",
               "blunder_rate": "Blunder rate",
               "pressure_blunders": "Blunders with little time left"
@@ -545,8 +524,7 @@
             "enabled": true
           },
           "pv_hover": {
-            "enabled": true,
-            "restore_on_leave": true
+            "enabled": true
           },
           "default_threads_formula": {
             "formula": "max(1, min(12, cpu_count - reserved_cores))"
@@ -559,7 +537,6 @@
           }
         },
         "opening_explorer": {
-          "enabled": true,
           "show_move_arrows": true,
           "max_continuation_depth": 8,
           "placeholder_text_no_game": "No game selected.",
@@ -601,28 +578,6 @@
       },
       "database": {
         "pgn_col_max_chars": 300,
-        "table": {
-          "columns": {
-            "col_num": "#",
-            "col_file_num": "# in File",
-            "col_white": "White",
-            "col_black": "Black",
-            "col_white_elo": "WhiteElo",
-            "col_black_elo": "BlackElo",
-            "col_result": "Result",
-            "col_date": "Date",
-            "col_event": "Event",
-            "col_site": "Site",
-            "col_moves": "Moves",
-            "col_eco": "ECO",
-            "col_time_control": "TimeControl",
-            "col_tc_type": "TC Type",
-            "col_analyzed": "Analyzed",
-            "col_annotated": "Annotated",
-            "col_source_db": "Source DB",
-            "col_pgn": "PGN"
-          }
-        },
         "tc_type": {
           "bullet_max_seconds": 180,
           "blitz_max_seconds": 600,
@@ -786,7 +741,6 @@
         },
         "threading": {
           "status_update_interval": 0.1,
-          "default_thread_count": 6,
           "default_parallel_games": 4,
           "cpu_count_fallback": 4
         },
@@ -1689,7 +1643,6 @@
       }
     },
     "positional_heatmap": {
-      "enabled": true,
       "cache_enabled": true,
       "max_cache_size": 1000,
       "score_range": [
@@ -1707,8 +1660,7 @@
           "weight": 1.2,
           "name": "Passed Pawn",
           "description": "Evaluates passed pawns (pawns with no enemy pawns in front)",
-          "score": 20.0,
-          "blocked_penalty": -3.0
+          "score": 20.0
         },
         "backward_pawn": {
           "enabled": true,
@@ -1989,7 +1941,6 @@
       }
     },
     "book_move_detection": {
-      "use_eco_lookup": true,
       "use_opening_book": true,
       "opening_book_files": [
         "lpb-allbook.bin",
@@ -2015,6 +1966,10 @@
     "process_pool": {
       "max_workers_cap": 60,
       "reserved_cores": 2
+    },
+    "pgn_parse": {
+      "sequential_max_games": 24,
+      "batch_size": 32
     }
   },
   "online_import": {
