@@ -1,5 +1,29 @@
 # Release Notes
 
+# CARA v2.9.7 - 3D Board and Focus Mode
+
+**Release Date:** 01.01.2027
+
+This release adds an optional **3D Board** and introduces **Focus Mode**. It also includes several optimizations and code refactorings. Player stats calculation now runs faster and PGN parsing has been improved.
+
+## New Features
+
+- **3D Board:** Switch to a three-dimensional view with **Board → 3D Board** or `Alt+D`. Drag with the left mouse button to rotate the view, use the mouse wheel or `+` / `-` to zoom. It supports the various board arrows and piece exploration trajectory visualizations. The positional heatmap, annotations layer and move quality icons remain exclusive with the 2d board view.
+- **Focus Mode:** Hide the game-information header and all board widgets at once with **Board → Focus Mode** or `Alt+F`. The widgets keep their previous visibility settings, so turning Focus Mode off restores the same layout. Focus Mode works with both the 2D and 3D boards, however it works particularly well with the 3D board as it allows the board to fill the whole viewport.
+
+## Enhancements
+
+- **Player stats:** Calculating player stats is noticeably faster.
+- **PGN database opening:** Large databases open more efficiently, this is especially noticeable when opening multiple larger PGN files at once.
+- **Linux compatibility:** On a Wayland session, CARA prefers XWayland. The Linux app bundle no longer bundles the C++ runtime, so the host system can use its own version.
+- **Code refactoring:** Several "under-the-hood" improvements by refactoring some modules and ensuring better alignment with the project's target code architecture.
+
+## Documentation
+
+- **User manual:** Updated the Manual for the 3D Board, Focus Mode, and the new shortcuts.
+
+---
+
 # CARA v2.9.6 - Maintenance Release
 
 **Release Date:** 27.12.2026
