@@ -1966,6 +1966,10 @@
     "process_pool": {
       "max_workers_cap": 60,
       "reserved_cores": 2
+    },
+    "pgn_parse": {
+      "sequential_max_games": 24,
+      "batch_size": 32
     }
   },
   "online_import": {

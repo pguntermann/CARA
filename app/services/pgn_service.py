@@ -1,9 +1,9 @@
 """PGN parsing service for processing chess games from PGN text."""
 
+import chess
 import chess.pgn
 import io
 import json
-import multiprocessing
 import os
 import re
 from typing import Optional, List, Dict, Any, Callable, Tuple
@@ -12,7 +12,11 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 
 from app.services.logging_service import LoggingService, init_worker_logging
 from app.services.pgn_formatter_service import PGN_MOVE_RESULT_RE
-from app.utils.concurrency_utils import get_process_pool_max_workers
+from app.utils.concurrency_utils import (
+    get_pgn_parse_batch_size,
+    get_pgn_parse_sequential_max_games,
+    get_process_pool_max_workers,
+)
 from app.utils.path_resolver import get_app_resource_path
 
 
@@ -54,6 +58,18 @@ def _parse_game_chunk(game_chunk: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _parse_game_chunk_batch(game_chunks: List[str]) -> List[Optional[Dict[str, Any]]]:
+    """Parse a batch of game chunks (must be top-level for pickling).
+
+    Args:
+        game_chunks: PGN text strings, one per game.
+
+    Returns:
+        Parsed game dictionaries in the same order. Failed games are None.
+    """
+    return [_parse_game_chunk(chunk) for chunk in game_chunks]
+
+
 class PgnService:
     """Service for parsing PGN text into game data.
     
@@ -66,7 +82,7 @@ class PgnService:
     
     @staticmethod
     def _normalize_pgn_text(pgn_text: str, progress_callback: Optional[Callable[[int, str], None]] = None, 
-                            progress_start: int = 0, progress_end: int = 20) -> str:
+                            progress_start: int = 0, progress_end: int = 20) -> List[str]:
         """Normalize PGN text for parsing.
         
         This method handles normalization that must run sequentially before parallel parsing.
@@ -80,7 +96,7 @@ class PgnService:
             progress_end: Ending progress percentage for this phase (default: 20).
             
         Returns:
-            Normalized PGN text string.
+            Normalized PGN lines. Boundary detection and chunking reuse this list.
         """
         logging_service = LoggingService.get_instance()
         input_size = len(pgn_text)
@@ -192,16 +208,14 @@ class PgnService:
                     f"Normalizing PGN text... ({i + 1}/{total_lines} lines)"
                 )
         
-        # Join back with single newlines
-        normalized_text = '\n'.join(normalized_lines)
-        output_size = len(normalized_text)
+        output_size = sum(len(line) for line in normalized_lines) + max(0, len(normalized_lines) - 1)
         logging_service.debug(f"Completed PGN normalization: output_size={output_size} characters")
-        return normalized_text
+        return normalized_lines
     
     @staticmethod
-    def _detect_game_boundaries(normalized_pgn: str, progress_callback: Optional[Callable[[int, str], None]] = None,
+    def _detect_game_boundaries(normalized_lines: List[str], progress_callback: Optional[Callable[[int, str], None]] = None,
                                 progress_start: int = 20, progress_end: int = 40) -> List[Tuple[int, int]]:
-        """Detect game boundaries in normalized PGN text using pattern-based detection.
+        """Detect game boundaries in normalized PGN lines using pattern-based detection.
         
         This method uses pattern matching to detect game boundaries by scanning for:
         - Header tags: [Tag "value"] format
@@ -212,7 +226,7 @@ class PgnService:
         Much faster than full parsing while maintaining accuracy.
         
         Args:
-            normalized_pgn: Normalized PGN text string.
+            normalized_lines: Normalized PGN lines from `_normalize_pgn_text`.
             progress_callback: Optional callback function(progress: int, message: str) for progress updates.
                              Progress is reported as percentage (0-100) within the progress_start to progress_end range.
             progress_start: Starting progress percentage for this phase (default: 20).
@@ -222,11 +236,11 @@ class PgnService:
             List of (start_index, end_index) tuples for each game (line indices).
         """
         logging_service = LoggingService.get_instance()
-        input_size = len(normalized_pgn)
+        lines = normalized_lines
+        input_size = sum(len(line) for line in lines) + max(0, len(lines) - 1)
         logging_service.debug(f"Starting game boundary detection: input_size={input_size} characters")
         
         boundaries = []
-        lines = normalized_pgn.split('\n')
         total_lines = len(lines)
         
         if total_lines == 0:
@@ -487,17 +501,17 @@ class PgnService:
         return boundaries
     
     @staticmethod
-    def _split_into_chunks(normalized_pgn: str, boundaries: List[Tuple[int, int]]) -> List[str]:
-        """Split normalized PGN into individual game chunks.
+    def _split_into_chunks(normalized_lines: List[str], boundaries: List[Tuple[int, int]]) -> List[str]:
+        """Split normalized PGN lines into individual game chunks.
         
         Args:
-            normalized_pgn: Normalized PGN text string.
+            normalized_lines: Normalized PGN lines from `_normalize_pgn_text`.
             boundaries: List of (start_index, end_index) tuples from _detect_game_boundaries.
             
         Returns:
             List of game PGN strings, one per chunk.
         """
-        lines = normalized_pgn.split('\n')
+        lines = normalized_lines
         chunks = []
         
         for start_idx, end_idx in boundaries:
@@ -513,10 +527,11 @@ class PgnService:
         progress_callback: Optional[Callable[[int, str], None]] = None,
         config: Optional[dict] = None
     ) -> PgnParseResult:
-        """Parse PGN text and extract game data using parallel processing.
+        """Parse PGN text and extract game data.
         
-        This method normalizes the PGN text sequentially, then splits it into game chunks
-        and parses them in parallel using ProcessPoolExecutor.
+        This method normalizes the PGN text sequentially, then splits it into game chunks.
+        Small files are parsed on the current process. Larger files use a short-lived
+        ProcessPoolExecutor that is shut down before this method returns.
         
         Args:
             pgn_text: PGN text string (can contain multiple games).
@@ -526,7 +541,7 @@ class PgnService:
                              - Boundary Detection: 20-40%
                              - Splitting: 40-42%
                              - Parsing: 42-100%
-            config: Optional app config for parallel_processing.process_pool.max_workers_cap.
+            config: Optional app config for parallel_processing.process_pool and pgn_parse.
             
         Returns:
             PgnParseResult with parsed game data or error message.
@@ -542,7 +557,7 @@ class PgnService:
             # Phase 4 (Parsing): 42-100%
             
             # Phase 1: Normalize PGN text (sequential, required)
-            normalized_pgn = PgnService._normalize_pgn_text(
+            normalized_lines = PgnService._normalize_pgn_text(
                 pgn_text, 
                 progress_callback=progress_callback,
                 progress_start=0,
@@ -551,7 +566,7 @@ class PgnService:
             
             # Phase 2: Detect game boundaries (sequential, fast)
             boundaries = PgnService._detect_game_boundaries(
-                normalized_pgn,
+                normalized_lines,
                 progress_callback=progress_callback,
                 progress_start=20,
                 progress_end=40
@@ -564,60 +579,17 @@ class PgnService:
             if progress_callback:
                 progress_callback(41, f"Splitting into {len(boundaries)} game(s)...")
             
-            chunks = PgnService._split_into_chunks(normalized_pgn, boundaries)
+            chunks = PgnService._split_into_chunks(normalized_lines, boundaries)
             
             if progress_callback:
                 progress_callback(42, f"Prepared {len(chunks)} game(s) for parsing...")
             
-            # Phase 4: Parse chunks in parallel
-            total_games = len(chunks)
-            
-            # Worker count from config (reserved_cores + max_workers_cap)
-            max_workers = get_process_pool_max_workers(os.cpu_count(), config)
-            
-            games: List[Optional[Dict[str, Any]]] = [None] * total_games
-            completed_count = 0
-            
-            executor = None
-            try:
-                log_queue = LoggingService.get_queue()
-                executor = ProcessPoolExecutor(
-                    max_workers=max_workers,
-                    initializer=init_worker_logging,
-                    initargs=(log_queue,)
-                )
-                
-                # Submit all chunks for processing
-                future_to_index = {
-                    executor.submit(_parse_game_chunk, chunk): i
-                    for i, chunk in enumerate(chunks)
-                }
-                
-                # Process results as they complete
-                for future in as_completed(future_to_index):
-                    index = future_to_index[future]
-                    
-                    try:
-                        game_data = future.result()
-                        games[index] = game_data
-                    except Exception as e:
-                        # Skip failed games
-                        games[index] = None
-                    
-                    completed_count += 1
-                    if progress_callback:
-                        # Progress from 42% to 100% for parsing phase
-                        # Reserve 42% for normalization/boundary detection/splitting
-                        parsing_progress = 42 + int((completed_count / total_games) * 58) if total_games > 0 else 42
-                        parsing_progress = min(100, max(42, parsing_progress))
-                        progress_callback(
-                            parsing_progress,
-                            f"Parsed {completed_count}/{total_games} game(s)..."
-                        )
-            finally:
-                # Ensure executor is properly shut down
-                if executor:
-                    executor.shutdown(wait=True)
+            # Phase 4: Parse chunks
+            games = PgnService._parse_game_chunks(
+                chunks,
+                progress_callback=progress_callback,
+                config=config,
+            )
             
             # Filter out None values (failed/invalid games) and maintain order
             valid_games = [g for g in games if g is not None]
@@ -629,6 +601,106 @@ class PgnService:
             
         except Exception as e:
             return PgnParseResult(False, error_message=f"Error parsing PGN: {str(e)}")
+
+    @staticmethod
+    def _report_parsed_games_progress(
+        progress_callback: Optional[Callable[[int, str], None]],
+        completed_count: int,
+        total_games: int,
+    ) -> None:
+        if not progress_callback:
+            return
+        parsing_progress = 42 + int((completed_count / total_games) * 58) if total_games > 0 else 42
+        parsing_progress = min(100, max(42, parsing_progress))
+        progress_callback(
+            parsing_progress,
+            f"Parsed {completed_count}/{total_games} game(s)..."
+        )
+
+    @staticmethod
+    def _parse_game_chunks(
+        chunks: List[str],
+        progress_callback: Optional[Callable[[int, str], None]] = None,
+        config: Optional[dict] = None,
+    ) -> List[Optional[Dict[str, Any]]]:
+        """Parse game chunks sequentially or with a short-lived process pool."""
+        total_games = len(chunks)
+        sequential_max_games = get_pgn_parse_sequential_max_games(config)
+        max_workers = get_process_pool_max_workers(os.cpu_count(), config)
+        if total_games <= sequential_max_games or max_workers <= 1:
+            return PgnService._parse_game_chunks_sequential(chunks, progress_callback)
+        return PgnService._parse_game_chunks_parallel(
+            chunks,
+            progress_callback=progress_callback,
+            config=config,
+            max_workers=max_workers,
+        )
+
+    @staticmethod
+    def _parse_game_chunks_sequential(
+        chunks: List[str],
+        progress_callback: Optional[Callable[[int, str], None]] = None,
+    ) -> List[Optional[Dict[str, Any]]]:
+        total_games = len(chunks)
+        games: List[Optional[Dict[str, Any]]] = []
+        for index, chunk in enumerate(chunks):
+            games.append(_parse_game_chunk(chunk))
+            PgnService._report_parsed_games_progress(
+                progress_callback, index + 1, total_games
+            )
+        return games
+
+    @staticmethod
+    def _parse_game_chunks_parallel(
+        chunks: List[str],
+        progress_callback: Optional[Callable[[int, str], None]] = None,
+        config: Optional[dict] = None,
+        max_workers: int = 1,
+    ) -> List[Optional[Dict[str, Any]]]:
+        total_games = len(chunks)
+        batch_size = get_pgn_parse_batch_size(config)
+        games: List[Optional[Dict[str, Any]]] = [None] * total_games
+        completed_count = 0
+        batches: List[Tuple[int, List[str]]] = []
+        for start in range(0, total_games, batch_size):
+            batches.append((start, chunks[start:start + batch_size]))
+
+        executor = None
+        try:
+            log_queue = LoggingService.get_queue()
+            executor = ProcessPoolExecutor(
+                max_workers=max_workers,
+                initializer=init_worker_logging,
+                initargs=(log_queue,)
+            )
+
+            future_to_batch = {
+                executor.submit(_parse_game_chunk_batch, batch_chunks): (start, len(batch_chunks))
+                for start, batch_chunks in batches
+            }
+
+            for future in as_completed(future_to_batch):
+                start, batch_len = future_to_batch[future]
+                try:
+                    batch_games = future.result()
+                except Exception:
+                    batch_games = [None] * batch_len
+
+                if not isinstance(batch_games, list) or len(batch_games) != batch_len:
+                    batch_games = [None] * batch_len
+
+                for offset, game_data in enumerate(batch_games):
+                    games[start + offset] = game_data
+
+                completed_count += batch_len
+                PgnService._report_parsed_games_progress(
+                    progress_callback, completed_count, total_games
+                )
+        finally:
+            if executor:
+                executor.shutdown(wait=True)
+
+        return games
     
     @staticmethod
     def _get_export_config() -> Tuple[bool, int]:
@@ -896,6 +968,88 @@ class PgnService:
         return PgnService._normalize_pgn_line_breaks(pgn_text, use_fixed_width, fixed_width)
     
     @staticmethod
+    def _append_exact_and_fuzzy_hashes(
+        board: chess.Board,
+        position_hashes: List[int],
+        position_hashes_fuzzy: List[int],
+    ) -> None:
+        from chess.polyglot import zobrist_hash
+
+        position_hashes.append(int(zobrist_hash(board)))
+        # Fuzzy: ignore castling rights and en-passant square.
+        cr0 = getattr(board, "castling_rights", 0)
+        ep0 = getattr(board, "ep_square", None)
+        try:
+            board.castling_rights = 0
+            board.ep_square = None
+            position_hashes_fuzzy.append(int(zobrist_hash(board)))
+        finally:
+            board.castling_rights = cr0
+            board.ep_square = ep0
+
+    @staticmethod
+    def _mainline_plies_and_position_hashes(
+        game: chess.pgn.Game,
+    ) -> Tuple[int, List[int], List[int]]:
+        """Walk the main line once to count plies and compute Position Search hashes.
+
+        Hash lists include the starting position (ply 0) and one entry per main-line ply.
+        If hashing fails, the ply count is still returned and the hash lists are empty.
+        """
+        ply_count = 0
+        position_hashes: List[int] = []
+        position_hashes_fuzzy: List[int] = []
+        hashing = True
+        board: Optional[chess.Board] = None
+        try:
+            board = game.board()
+            PgnService._append_exact_and_fuzzy_hashes(
+                board, position_hashes, position_hashes_fuzzy
+            )
+        except Exception:
+            hashing = False
+            board = None
+            position_hashes = []
+            position_hashes_fuzzy = []
+
+        node = game
+        while node.variations:
+            node = node.variation(0)
+            ply_count += 1
+            if hashing and board is not None:
+                try:
+                    board.push(node.move)
+                    PgnService._append_exact_and_fuzzy_hashes(
+                        board, position_hashes, position_hashes_fuzzy
+                    )
+                except Exception:
+                    hashing = False
+                    position_hashes = []
+                    position_hashes_fuzzy = []
+
+        if not hashing:
+            return ply_count, [], []
+        return ply_count, position_hashes, position_hashes_fuzzy
+
+    @staticmethod
+    def compute_mainline_position_hashes_from_pgn(
+        pgn_text: str,
+    ) -> Optional[Tuple[List[int], List[int]]]:
+        """Compute per-ply Zobrist hashes from a PGN main line."""
+        try:
+            if not pgn_text or not str(pgn_text).strip():
+                return None
+            game = chess.pgn.read_game(io.StringIO(pgn_text))
+            if game is None:
+                return None
+            _ply_count, hashes, hashes_fuzzy = PgnService._mainline_plies_and_position_hashes(game)
+            if not hashes or not hashes_fuzzy:
+                return None
+            return hashes, hashes_fuzzy
+        except Exception:
+            return None
+
+    @staticmethod
     def _extract_game_data(game: chess.pgn.Game, original_pgn_text: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Extract game data from a chess.pgn.Game object.
         
@@ -928,17 +1082,13 @@ class PgnService:
             black_elo = headers.get("BlackElo", "")
             time_control = headers.get("TimeControl", "")
             
-            # Count moves (main line only)
-            # Count half-moves (plies) in the main line
-            move_count = 0
-            node = game
-            while node.variations:
-                # Follow main line (first variation)
-                node = node.variation(0)
-                move_count += 1
+            # Count main-line plies and compute Position Search hashes in one walk.
+            ply_count, position_hashes, position_hashes_fuzzy = (
+                PgnService._mainline_plies_and_position_hashes(game)
+            )
             # Convert plies to moves (divide by 2, round up)
             # A full move = white move + black move = 2 plies
-            move_count = (move_count + 1) // 2
+            move_count = (ply_count + 1) // 2
             
             # Note: PlyCount header might be incorrect in some PGNs
             # We rely on actual move counting rather than trusting the header
@@ -1027,42 +1177,6 @@ class PgnService:
                         continue
                     header_values[str(key)] = "" if value is None else str(value)
 
-            # Compute per-ply Zobrist hashes for Position Search (mainline only).
-            # This is done in the worker process during load for performance.
-            position_hashes: List[int] = []
-            position_hashes_fuzzy: List[int] = []
-            try:
-                from chess.polyglot import zobrist_hash
-                board = game.board()
-                position_hashes.append(int(zobrist_hash(board)))
-                # Fuzzy: ignore castling rights and en-passant square.
-                cr0 = getattr(board, "castling_rights", 0)
-                ep0 = getattr(board, "ep_square", None)
-                try:
-                    board.castling_rights = 0
-                    board.ep_square = None
-                    position_hashes_fuzzy.append(int(zobrist_hash(board)))
-                finally:
-                    board.castling_rights = cr0
-                    board.ep_square = ep0
-                node = game
-                while node.variations:
-                    node = node.variation(0)
-                    board.push(node.move)
-                    position_hashes.append(int(zobrist_hash(board)))
-                    cr0 = getattr(board, "castling_rights", 0)
-                    ep0 = getattr(board, "ep_square", None)
-                    try:
-                        board.castling_rights = 0
-                        board.ep_square = None
-                        position_hashes_fuzzy.append(int(zobrist_hash(board)))
-                    finally:
-                        board.castling_rights = cr0
-                        board.ep_square = ep0
-            except Exception:
-                position_hashes = []
-                position_hashes_fuzzy = []
-            
             return {
                 "white": white,
                 "black": black,

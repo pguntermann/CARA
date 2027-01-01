@@ -380,6 +380,8 @@ _REQUIRED_CONFIG_KEY_PATHS: tuple[str, ...] = (
     "online_import.chesscom.request_retry_limit",
     "parallel_processing.process_pool.max_workers_cap",
     "parallel_processing.process_pool.reserved_cores",
+    "parallel_processing.pgn_parse.sequential_max_games",
+    "parallel_processing.pgn_parse.batch_size",
     "pgn.export.fixed_width",
     "pgn.export.use_fixed_width",
     "pgn.import.strip_pua_characters",
