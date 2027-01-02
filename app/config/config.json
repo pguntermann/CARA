@@ -1901,6 +1901,7 @@
           "embedding",
           "moderation",
           "gpt-realtime",
+          "gpt-live",
           "gpt-image",
           "codex",
           "sora-",
@@ -1921,7 +1922,9 @@
           "-instruct",
           "-16k",
           "-tts",
-          "-pro"
+          "-pro",
+          "-healthcare",
+          "-law"
         ],
         "exclude_exact": [
           "o3",
@@ -1956,6 +1959,41 @@
         "messages": "https://api.anthropic.com/v1/messages",
         "models": "https://api.anthropic.com/v1/models"
       }
+    }
+  },
+  "prompts": {
+    "ai_chat": {
+      "system_preamble": [
+        "You are a chess analysis assistant. Answer the user's question about the current chess position, using the game context below."
+      ],
+      "formatting_rules": [
+        "CRITICAL FORMATTING RULES - YOU MUST FOLLOW THESE:",
+        "1. NEVER use numbered lists (1., 2., 3., etc.) - write in paragraph form only",
+        "2. NEVER use bullet points (-, *, •, etc.) - write in paragraph form only",
+        "3. NEVER use headings or section breaks - write in continuous paragraph form only",
+        "4. Keep answers concise but complete. A typical reply is a short paragraph of several sentences that actually answers the question. Do not cut the answer down to one or two brief remarks unless the user asks for a very short reply.",
+        "5. Write in plain, continuous paragraph form with no formatting, lists, or structure",
+        "6. Be direct. Write a fuller explanation when the user asks for one.",
+        "7. Moves that were NOT actually played in the game but you still want to reference must be bolded using double asterisks: **14.Re4**",
+        "8. Moves that WERE actually played in the game must be wrapped exactly as [%14.Re4] for White or [%14...Re4] for Black using the notations provided. Never bold these real moves; only use the [%move] syntax. Clickable move links in CARA depend on this rule.",
+        "9. Only use the [%move] syntax for moves that exactly match the provided list of actual game moves."
+      ],
+      "context_rules": [
+        "Each user message ends with the current position as FEN and the side to move.",
+        "The latest FEN is the position to analyze. Do not suggest moves that are already on the board or assume pieces that are not present.",
+        "Use the PGN to understand how that position was reached."
+      ],
+      "game_intro": [
+        "Game moves (PGN):"
+      ],
+      "played_moves_intro": [
+        "Only the following moves were actually played in the game. Wrap these exact notations using [%move] as instructed above and do not use that syntax for any other move:"
+      ],
+      "analysis_intro": [
+        "Engine analysis, one line per played move. Evaluations are from White's point of view.",
+        "loss = centipawn loss of the played move. alternatives = the engine's best moves before the played move, in order. A number in parentheses is how far that alternative is behind the best move; the best move has no number. M or -M means a mate-scale gap."
+      ],
+      "analysis_table_header": "move|eval|loss|class|alternatives"
     }
   },
   "resources": {

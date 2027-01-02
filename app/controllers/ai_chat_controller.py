@@ -6,7 +6,9 @@ import chess
 import chess.pgn
 import io
 
+from app.services.ai_chat_prompt_service import AIChatPromptService
 from app.services.ai_service import AIService, AIProvider
+from app.services.analysis_data_storage_service import AnalysisDataStorageService
 from app.services.user_settings_service import UserSettingsService
 from app.services.pgn_formatter_service import PgnFormatterService
 from app.services.logging_service import LoggingService
@@ -171,107 +173,45 @@ class AIChatController(QObject):
         
         return fen, pgn, ply_index
     
-    def _generate_initial_prompt(self, fen: str, pgn: str, ply_index: int) -> str:
-        """Generate initial prompt for AI analysis.
-        
-        Args:
-            fen: Current FEN position.
-            pgn: Game PGN text.
-            ply_index: Current ply index.
-            
-        Returns:
-            Initial prompt string.
-        """
-        ai_summary_settings = self.user_settings_service.get_settings().get("ai_summary", {})
-        include_metadata = ai_summary_settings.get("include_metadata_in_preprompt", True)
-        include_analysis_data = ai_summary_settings.get("include_analysis_data_in_preprompt", False)
-
-        # Parse FEN to get board state
+    def _pgn_for_prompt(self, pgn: str) -> str:
+        """Return the PGN text that belongs in the system prompt."""
+        if not pgn:
+            return ""
+        include_metadata = self.user_settings_service.get_settings().get("ai_summary", {}).get(
+            "include_metadata_in_preprompt", True
+        )
+        if include_metadata:
+            return pgn
         try:
-            board = chess.Board(fen)
-            side_to_move = "White" if board.turn == chess.WHITE else "Black"
-            
-            # Get piece positions for better context
-            prompt = f"""Analyze this EXACT chess position (this is the current board state):
-
-FEN: {fen}
-
-Current position details:
-- Side to move: {side_to_move}
-- This is the actual current position on the board
-
-"""
+            return PgnFormatterService.remove_metadata_tags(pgn)
         except Exception:
-            prompt = f"""Analyze this chess position:
+            return pgn
 
-FEN: {fen}
+    def _analysis_for_prompt(self) -> str:
+        """Return the compact analysis table when the user asked to include it."""
+        include_analysis_data = self.user_settings_service.get_settings().get("ai_summary", {}).get(
+            "include_analysis_data_in_preprompt", False
+        )
+        if not include_analysis_data or not self.game_controller:
+            return ""
+        game_model = self.game_controller.get_game_model()
+        if not game_model.is_game_analyzed:
+            return ""
+        active_game = game_model.active_game
+        if not active_game:
+            return ""
+        analysis_json = AnalysisDataStorageService.get_raw_analysis_data(active_game)
+        header = self.config["prompts"]["ai_chat"]["analysis_table_header"]
+        return AIChatPromptService.compact_analysis_from_json(analysis_json, header)
 
-"""
-        
-        if pgn:
-            pgn_for_prompt = pgn
-            if not include_metadata:
-                try:
-                    pgn_for_prompt = PgnFormatterService.remove_metadata_tags(pgn_for_prompt)
-                except Exception:
-                    pgn_for_prompt = pgn
-            # Try to extract move number and side to move
-            try:
-                pgn_io = chess.pgn.StringIO(pgn_for_prompt)
-                game = chess.pgn.read_game(pgn_io)
-                if game:
-                    # Navigate to current position
-                    node = game
-                    for i in range(ply_index):
-                        if node.variations:
-                            node = node.variation(0)
-                        else:
-                            break
-                    
-                    # Get move number
-                    board = node.board()
-                    move_number = (ply_index + 1) // 2 + 1 if ply_index > 0 else 1
-                    side_to_move = "White" if board.turn == chess.WHITE else "Black"
-                    
-                    prompt += f"Game context: Move {move_number} ({side_to_move} to move)\n\n"
-            except Exception:
-                pass
-            
-            prompt += f"Game moves (PGN): {pgn_for_prompt}\n\n"
-        
-        prompt += """IMPORTANT: Analyze the EXACT position given in the FEN notation above. 
-Do not suggest moves that are already on the board or make assumptions about pieces that aren't present.
-Base your analysis solely on the actual current position described by the FEN.
-
-You have access to the full game context including the PGN (game moves) provided above. Use this context to understand how the position was reached and provide more informed analysis.
-
-Please provide a brief analysis of this position, including:
-- The current evaluation and who is better
-- Key features of the position (piece activity, pawn structure, king safety, etc.)
-- Potential plans or ideas for both sides based on the ACTUAL current position
-- Any tactical or strategic considerations"""
-
-        if self._played_move_sequence:
-            prompt += "\n\nOnly the following moves were actually played in the game. Wrap these exact notations using [%move] as instructed above and do not use that syntax for any other move:\n"
-            prompt += ", ".join(self._played_move_sequence)
-        
-        # Include analysis data if enabled and game is analyzed
-        if self.game_controller and include_analysis_data:
-            game_model = self.game_controller.get_game_model()
-            if game_model.is_game_analyzed:
-                active_game = game_model.active_game
-                if active_game:
-                    from app.services.analysis_data_storage_service import AnalysisDataStorageService
-                    analysis_json = AnalysisDataStorageService.get_raw_analysis_data(active_game)
-                    if analysis_json:
-                        prompt += "\n\nGame Analysis Data:\n"
-                        prompt += "The following analysis data is available for reference. "
-                        prompt += "It contains engine evaluations, move classifications (Good, Inaccuracy, Mistake, Blunder), "
-                        prompt += "and other analysis for each move. You can refer to this data to provide more accurate and "
-                        prompt += "informed analysis of the position:\n\n"
-                        prompt += analysis_json
-        
-        return prompt
+    def _build_system_prompt(self, pgn: str) -> str:
+        """Build the system prompt from fixed game context."""
+        return AIChatPromptService.build_system_prompt(
+            self.config["prompts"]["ai_chat"],
+            self._pgn_for_prompt(pgn),
+            self._played_move_sequence,
+            self._analysis_for_prompt(),
+        )
     
     def get_available_models(self) -> List[str]:
         """Get list of available models with provider prefixes.
@@ -522,38 +462,9 @@ Please provide a brief analysis of this position, including:
         self.message_added.emit("user", user_message)  # Emit original message without context for display
         self._last_conversation_ply = ply_index
         
-        # Formatting rules that must be included in every system prompt
-        formatting_rules = """CRITICAL FORMATTING RULES - YOU MUST FOLLOW THESE:
-1. NEVER use numbered lists (1., 2., 3., etc.) - write in paragraph form only
-2. NEVER use bullet points (-, *, •, etc.) - write in paragraph form only
-3. NEVER use headings or section breaks - write in continuous paragraph form only
-4. Keep all responses SHORT - aim for 2-3 sentences maximum
-5. Write in plain, continuous paragraph form with no formatting, lists, or structure
-6. Be direct and to the point - no lengthy explanations unless explicitly requested
-7. Moves that were NOT actually played in the game but you still want to reference must be bolded using double asterisks: **14.Re4**
-8. Moves that WERE actually played in the game must be wrapped exactly as [%14.Re4] for White or [%14...Re4] for Black using the notations provided. Never bold these real moves—only use the [%move] syntax.
-9. Only use the [%move] syntax for moves that exactly match the provided list of actual game moves."""
-        
-        # Build system prompt - always include formatting rules and PGN context
         if len(self._conversation) == 1:
-            # First message: include full initial context
-            initial_prompt = self._generate_initial_prompt(fen, pgn, ply_index)
-            system_prompt = f"""You are a chess analysis assistant. Analyze chess positions based on FEN notation and game context.
-
-{formatting_rules}
-
-{initial_prompt}"""
-            # Store the PGN for subsequent messages (FEN will be updated each time)
             self._stored_pgn = pgn
-        else:
-            # Subsequent messages: regenerate prompt with current FEN but keep the stored PGN
-            # This ensures the model always has access to both current position and full game context
-            current_prompt = self._generate_initial_prompt(fen, self._stored_pgn, ply_index)
-            system_prompt = f"""You are a chess analysis assistant. Analyze chess positions based on FEN notation and game context.
-
-{formatting_rules}
-
-{current_prompt}"""
+        system_prompt = self._build_system_prompt(self._stored_pgn or pgn)
         
         # Log AI request sent
         logging_service = LoggingService.get_instance()
