@@ -78,6 +78,7 @@ class TestOpenAIResponsesRequest(unittest.TestCase):
         self.assertEqual(mock_post.call_args.args[0], "https://api.openai.com/v1/responses")
         payload = mock_post.call_args.kwargs["json"]
         self.assertEqual(payload["store"], False)
+        self.assertEqual(payload["stream"], False)
         self.assertEqual(payload["max_output_tokens"], 1800)
         self.assertNotIn("temperature", payload)
         self.assertNotIn("messages", payload)
@@ -121,6 +122,7 @@ class TestOpenAIResponsesRequest(unittest.TestCase):
         payload = mock_post.call_args.kwargs["json"]
         self.assertEqual(payload["messages"][0], {"role": "system", "content": "Stay brief."})
         self.assertIn("max_tokens", payload)
+        self.assertEqual(payload["stream"], False)
         self.assertNotIn("store", payload)
 
     @patch("app.services.ai_service.requests.post")

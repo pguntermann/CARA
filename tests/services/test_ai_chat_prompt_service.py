@@ -103,7 +103,8 @@ class TestAIChatPromptService(unittest.TestCase):
         self.assertNotIn("rnbqkbnr", first)
         self.assertNotIn("[Current position:", first)
         self.assertNotIn("brief analysis", first.lower())
-        self.assertIn("several sentences", first)
+        self.assertIn("two or three short paragraphs", first)
+        self.assertIn("Separate paragraphs with a blank line", first)
         self.assertIn("[%move]", first)
         self.assertLess(first.index("Game moves (PGN):"), first.index(analysis))
 

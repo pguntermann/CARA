@@ -172,6 +172,7 @@ class TestAnthropicPromptCache(unittest.TestCase):
             mock_post.call_args.kwargs["headers"]["anthropic-version"],
             "2023-06-01",
         )
+        self.assertEqual(payload["stream"], False)
 
 
 if __name__ == "__main__":

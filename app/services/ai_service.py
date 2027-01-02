@@ -287,6 +287,7 @@ class AIService:
             # Only add temperature if model supports it
             if not no_temperature:
                 payload["temperature"] = 0.7
+        payload["stream"] = False
         
         # Debug outbound: log request payload (hide API key)
         debug_payload = payload.copy()
@@ -579,6 +580,7 @@ class AIService:
             "input": input_items,
             "max_output_tokens": token_limit,
             "store": False,
+            "stream": False,
         }
 
     def _post_openai_responses(
@@ -797,7 +799,8 @@ class AIService:
         payload = {
             "model": model,
             "max_tokens": limit,
-            "messages": anthropic_messages
+            "messages": anthropic_messages,
+            "stream": False,
         }
         
         if system_prompt:
