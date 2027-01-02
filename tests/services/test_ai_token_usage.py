@@ -45,16 +45,17 @@ class TestReadUsage(unittest.TestCase):
         )
         self.assertEqual(usage, TokenUsage(1050, 40, 100, 12, 50))
 
-    def test_reads_responses_usage_names_without_using_that_api(self) -> None:
+    def test_reads_responses_usage_names(self) -> None:
         usage = read_usage(
             "responses",
             {
                 "input_tokens": 10,
                 "output_tokens": 4,
-                "input_tokens_details": {"cached_tokens": 2},
+                "input_tokens_details": {"cached_tokens": 2, "cache_write_tokens": 3},
+                "output_tokens_details": {"reasoning_tokens": 1},
             },
         )
-        self.assertEqual(usage, TokenUsage(10, 4, 2, None))
+        self.assertEqual(usage, TokenUsage(10, 4, 2, 1, 3))
 
 
 class TestUsageTotals(unittest.TestCase):

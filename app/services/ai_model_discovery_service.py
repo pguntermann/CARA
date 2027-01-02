@@ -48,7 +48,7 @@ class AIModelDiscoveryService:
             data = response.json()
             models = []
             
-            # Extract model IDs, filtering for chat models that support v1/chat/completions
+            # Extract model IDs, filtering out non-chat and unsupported models
             for item in data.get("data", []):
                 model_id = item.get("id", "")
                 if not model_id:

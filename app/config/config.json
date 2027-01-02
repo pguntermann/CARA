@@ -1969,7 +1969,6 @@
           "sora-",
           "omni-moderation",
           "dall-e-",
-          "o4-",
           "tts-"
         ],
         "exclude_contains": [
@@ -1981,6 +1980,8 @@
           "transcribe",
           "search-preview",
           "search-api",
+          "deep-research",
+          "computer-use",
           "-instruct",
           "-16k",
           "-tts",
@@ -1989,10 +1990,6 @@
           "-law"
         ],
         "exclude_exact": [
-          "o3",
-          "o3-2025-04-16",
-          "o1",
-          "o1-2024-12-17",
           "o1-pro",
           "gpt-4o-mini-tts"
         ]
@@ -2015,6 +2012,7 @@
     "api_endpoints": {
       "openai": {
         "chat": "https://api.openai.com/v1/chat/completions",
+        "responses": "https://api.openai.com/v1/responses",
         "models": "https://api.openai.com/v1/models"
       },
       "anthropic": {

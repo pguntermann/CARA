@@ -77,6 +77,7 @@ class AIService:
         
         # Use config values or fall back to defaults
         self.OPENAI_CHAT_URL = openai_config.get("chat", "https://api.openai.com/v1/chat/completions")
+        self.OPENAI_RESPONSES_URL = openai_config.get("responses", "https://api.openai.com/v1/responses")
         self.ANTHROPIC_MESSAGES_URL = anthropic_config.get("messages", "https://api.anthropic.com/v1/messages")
     
     @staticmethod
@@ -169,7 +170,7 @@ class AIService:
             model: Model ID (e.g., "gpt-4", "claude-3-5-sonnet-20241022").
             api_key: API key for the provider (optional for custom endpoints).
             messages: List of message dicts with "role" and "content" keys.
-            system_prompt: Optional system prompt (for OpenAI, included in messages; for Anthropic, separate).
+            system_prompt: Optional system prompt (for OpenAI Responses, first developer message; for custom Chat Completions, first system message; for Anthropic, separate).
             base_url_override: For custom provider, the base URL (e.g. http://localhost:1234/v1).
             timeout_seconds: Request timeout in seconds.
             
@@ -179,7 +180,9 @@ class AIService:
         started = time.perf_counter()
         try:
             if provider == AIProvider.OPENAI:
-                result = self._send_openai_message(model, api_key, messages, system_prompt, token_limit, timeout_seconds=timeout_seconds)
+                result = self._send_openai_responses_message(
+                    model, api_key, messages, system_prompt, token_limit, timeout_seconds=timeout_seconds
+                )
             elif provider == AIProvider.ANTHROPIC:
                 result = self._send_anthropic_message(
                     model, api_key, messages, system_prompt, token_limit, timeout_seconds=timeout_seconds
@@ -487,6 +490,263 @@ class AIService:
             return self._chat_result(True, content, usage, data, model, finish_reason)
         except Exception as e:
             return AIChatResult(False, f"Error parsing API response: {str(e)}")
+
+    def _send_openai_responses_message(
+        self,
+        model: str,
+        api_key: str,
+        messages: List[Dict[str, str]],
+        system_prompt: Optional[str] = None,
+        token_limit: Optional[int] = None,
+        timeout_seconds: int = 60
+    ) -> AIChatResult:
+        """Send a message to the OpenAI Responses API.
+
+        Args:
+            model: Model ID.
+            api_key: OpenAI API key.
+            messages: List of message dicts.
+            system_prompt: Optional standing instructions, sent as the first developer message.
+            token_limit: Optional max output tokens (defaults to 2000).
+            timeout_seconds: Request timeout in seconds.
+
+        Returns:
+            AIChatResult with success, reply or error text, and usage when reported.
+        """
+        url = self.OPENAI_RESPONSES_URL
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
+        }
+        limit = token_limit if token_limit is not None else 2000
+        instruction_role = "developer"
+        payload = self._openai_responses_payload(
+            model, messages, system_prompt, limit, instruction_role
+        )
+        response = self._post_openai_responses(url, headers, payload, timeout_seconds)
+
+        if response.status_code != 200:
+            error_message = self._extract_error_message(response, response.status_code)
+            if system_prompt and self._responses_role_unsupported(error_message, instruction_role):
+                instruction_role = "system"
+                payload = self._openai_responses_payload(
+                    model, messages, system_prompt, limit, instruction_role
+                )
+                response = self._post_openai_responses(
+                    url, headers, payload, timeout_seconds, retry=True
+                )
+                if response.status_code != 200:
+                    return AIChatResult(False, self._extract_error_message(response, response.status_code))
+            else:
+                return AIChatResult(False, error_message)
+
+        try:
+            data = response.json()
+            if not isinstance(data, dict):
+                return AIChatResult(False, (
+                    f"Unexpected API response format (expected JSON object, got {type(data).__name__}). "
+                    "The server may have returned an error or non-standard response."
+                ))
+            return self._parse_openai_responses_result(data, model)
+        except Exception as e:
+            return AIChatResult(False, f"Error parsing API response: {str(e)}")
+
+    def _openai_responses_payload(
+        self,
+        model: str,
+        messages: List[Dict[str, str]],
+        system_prompt: Optional[str],
+        token_limit: int,
+        instruction_role: str,
+    ) -> Dict[str, Any]:
+        """Build a Responses request that keeps standing instructions at the start."""
+        input_items: List[Dict[str, str]] = []
+        if system_prompt:
+            input_items.append({
+                "role": instruction_role,
+                "content": system_prompt
+            })
+        for msg in messages:
+            role = msg["role"]
+            if role == "ai":
+                role = "assistant"
+            input_items.append({
+                "role": role,
+                "content": msg["content"]
+            })
+        return {
+            "model": model,
+            "input": input_items,
+            "max_output_tokens": token_limit,
+            "store": False,
+        }
+
+    def _post_openai_responses(
+        self,
+        url: str,
+        headers: Dict[str, str],
+        payload: Dict[str, Any],
+        timeout_seconds: int,
+        retry: bool = False,
+    ) -> requests.Response:
+        """POST one Responses request and write the configured debug logs."""
+        debug_headers = {k: ("Bearer ***" if k == "Authorization" else v) for k, v in headers.items()}
+        retry_label = " (RETRY)" if retry else ""
+        debug_message = (
+            "POST" + retry_label + " " + str(url) + "\nHeaders: " +
+            json.dumps(debug_headers, indent=2) + "\nPayload: " +
+            json.dumps(payload, indent=2)
+        )
+        self._debug_console(debug_message, "SEND")
+
+        response = requests.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=timeout_seconds
+        )
+
+        try:
+            response_data = response.json() if response.content else {}
+            debug_response = self._responses_debug_body(response_data)
+            debug_message = (
+                "Status" + retry_label + ": " + str(response.status_code) + "\nResponse: " +
+                json.dumps(debug_response, indent=2)
+            )
+            self._debug_console(debug_message, "RECV")
+        except Exception:
+            debug_message = (
+                "Status" + retry_label + ": " + str(response.status_code) +
+                "\nResponse: (non-JSON or error)"
+            )
+            self._debug_console(debug_message, "RECV")
+        return response
+
+    def _parse_openai_responses_result(self, data: Dict[str, Any], model: str) -> AIChatResult:
+        """Turn one Responses payload into a chat result."""
+        usage = read_usage("responses", data.get("usage"))
+        status = str(data.get("status") or "").strip()
+        stop_reason = self.responses_stop_reason(data)
+        content = self.responses_message_text(data)
+
+        if status == "failed":
+            error = data.get("error")
+            if isinstance(error, dict) and error.get("message"):
+                message = str(error.get("message"))
+            elif isinstance(error, str) and error.strip():
+                message = error.strip()
+            else:
+                message = "The OpenAI Responses request failed."
+            return self._chat_result(False, message, usage, data, model, stop_reason)
+
+        if not content:
+            if stop_reason == "length":
+                output_tokens = usage.output_tokens if usage is not None else None
+                reasoning_tokens = usage.reasoning_tokens if usage is not None else None
+                return self._chat_result(False, self.output_token_limit_message(
+                    output_tokens=output_tokens,
+                    reasoning_tokens=reasoning_tokens,
+                ), usage, data, model, stop_reason)
+            if stop_reason == "content_filter":
+                return self._chat_result(
+                    False,
+                    "The model filtered the reply before producing text.",
+                    usage,
+                    data,
+                    model,
+                    stop_reason,
+                )
+            return self._chat_result(
+                False,
+                f"Empty content in API response. Status: {status or 'unknown'}.",
+                usage,
+                data,
+                model,
+                stop_reason,
+            )
+
+        return self._chat_result(True, content, usage, data, model, stop_reason)
+
+    @staticmethod
+    def _responses_role_unsupported(error_message: str, role: str) -> bool:
+        """True when the model rejected the standing-instruction role."""
+        lowered = error_message.lower()
+        return role in lowered and ("role" in lowered or "unsupported" in lowered)
+
+    @staticmethod
+    def _responses_debug_body(response_data: Any) -> Any:
+        """Copy a Responses payload and truncate long visible text for debug logs."""
+        if not isinstance(response_data, dict):
+            return response_data
+        debug_response = dict(response_data)
+        output_text = debug_response.get("output_text")
+        if isinstance(output_text, str) and len(output_text) > 200:
+            debug_response["output_text"] = output_text[:200] + "... (truncated)"
+        output_items = debug_response.get("output")
+        if isinstance(output_items, list):
+            truncated_items = []
+            for item in output_items:
+                if not isinstance(item, dict):
+                    truncated_items.append(item)
+                    continue
+                item_copy = dict(item)
+                content = item_copy.get("content")
+                if isinstance(content, list):
+                    truncated_content = []
+                    for block in content:
+                        if isinstance(block, dict) and isinstance(block.get("text"), str) and len(block["text"]) > 200:
+                            block_copy = dict(block)
+                            block_copy["text"] = block["text"][:200] + "... (truncated)"
+                            truncated_content.append(block_copy)
+                        else:
+                            truncated_content.append(block)
+                    item_copy["content"] = truncated_content
+                truncated_items.append(item_copy)
+            debug_response["output"] = truncated_items
+        return debug_response
+
+    @staticmethod
+    def responses_message_text(data: Dict[str, Any]) -> str:
+        """Visible reply text from a Responses payload, skipping reasoning items."""
+        top_level = data.get("output_text")
+        if isinstance(top_level, str) and top_level.strip():
+            return top_level.strip()
+
+        parts: List[str] = []
+        refusals: List[str] = []
+        for item in data.get("output") or []:
+            if not isinstance(item, dict) or item.get("type") != "message":
+                continue
+            for block in item.get("content") or []:
+                if not isinstance(block, dict):
+                    continue
+                block_type = block.get("type")
+                if block_type == "output_text" and block.get("text"):
+                    parts.append(str(block.get("text")))
+                elif block_type == "refusal" and block.get("refusal"):
+                    refusals.append(str(block.get("refusal")))
+        text = "".join(parts).strip()
+        if text:
+            return text
+        return "".join(refusals).strip()
+
+    @staticmethod
+    def responses_stop_reason(data: Dict[str, Any]) -> Optional[str]:
+        """Map Responses status fields onto the chat stop-reason labels."""
+        status = str(data.get("status") or "").strip()
+        details = data.get("incomplete_details")
+        reason = ""
+        if isinstance(details, dict):
+            reason = str(details.get("reason") or "").strip()
+        if status == "completed":
+            return "stop"
+        if status == "incomplete":
+            if reason == "max_output_tokens":
+                return "length"
+            if reason:
+                return reason
+            return "incomplete"
+        return status or None
     
     def _send_anthropic_message(
         self,

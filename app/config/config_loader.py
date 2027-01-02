@@ -299,6 +299,7 @@ _REQUIRED_CONFIG_KEY_PATHS: tuple[str, ...] = (
     "ai.api_endpoints.anthropic.models",
     "ai.api_endpoints.openai.chat",
     "ai.api_endpoints.openai.models",
+    "ai.api_endpoints.openai.responses",
     "ai.model_filters.anthropic.exclude_contains",
     "ai.model_filters.anthropic.exclude_exact",
     "ai.model_filters.anthropic.exclude_prefixes",
