@@ -11,7 +11,8 @@ from app.models.column_profile_model import (COL_NUM, COL_WHITE, COL_BLACK, COL_
                                              COL_WHITE_DEPTH, COL_BLACK_DEPTH, COL_WHITE_SELDEPTH, COL_BLACK_SELDEPTH,
                                              COL_COMMENT, COL_ECO, COL_OPENING,
                                              COL_WHITE_CAPTURE, COL_BLACK_CAPTURE, COL_WHITE_MATERIAL, COL_BLACK_MATERIAL,
-                                             COL_FEN_WHITE, COL_FEN_BLACK)
+                                             COL_FEN_WHITE, COL_FEN_BLACK,
+                                             COL_GAP_WHITE_2, COL_GAP_WHITE_3, COL_GAP_BLACK_2, COL_GAP_BLACK_3)
 
 if TYPE_CHECKING:
     from app.models.annotation_model import AnnotationModel
@@ -39,6 +40,10 @@ class MoveData:
                  cpl_white_3: str = "",
                  cpl_black_2: str = "",
                  cpl_black_3: str = "",
+                 gap_white_2: str = "",
+                 gap_white_3: str = "",
+                 gap_black_2: str = "",
+                 gap_black_3: str = "",
                  assess_white: str = "",
                  assess_black: str = "",
                  best_white: str = "",
@@ -86,6 +91,10 @@ class MoveData:
             cpl_white_3: Centipawn loss for white's move compared to PV3.
             cpl_black_2: Centipawn loss for black's move compared to PV2.
             cpl_black_3: Centipawn loss for black's move compared to PV3.
+            gap_white_2: How far White's second-best move is behind the best.
+            gap_white_3: How far White's third-best move is behind the best.
+            gap_black_2: How far Black's second-best move is behind the best.
+            gap_black_3: How far Black's third-best move is behind the best.
             assess_white: Assessment of white's move (e.g., "good", "blunder").
             assess_black: Assessment of black's move.
             best_white: Best alternative move for white (PV1).
@@ -131,6 +140,10 @@ class MoveData:
         self.cpl_white_3 = cpl_white_3
         self.cpl_black_2 = cpl_black_2
         self.cpl_black_3 = cpl_black_3
+        self.gap_white_2 = gap_white_2
+        self.gap_white_3 = gap_white_3
+        self.gap_black_2 = gap_black_2
+        self.gap_black_3 = gap_black_3
         self.assess_white = assess_white
         self.assess_black = assess_black
         self.best_white = best_white
@@ -209,6 +222,10 @@ class MovesListModel(QAbstractTableModel):
     COL_BLACK_MATERIAL = 29
     COL_FEN_WHITE = 30
     COL_FEN_BLACK = 31
+    COL_GAP_WHITE_2 = 34
+    COL_GAP_WHITE_3 = 35
+    COL_GAP_BLACK_2 = 36
+    COL_GAP_BLACK_3 = 37
     
     def __init__(self) -> None:
         """Initialize the moves list model."""
@@ -241,10 +258,10 @@ class MovesListModel(QAbstractTableModel):
             parent: Parent index (unused for table models).
             
         Returns:
-            Total number of columns (always 32).
+            Total number of columns.
         """
         # Always return total columns - visibility is handled by view using hideSection/showSection
-        return 34
+        return 38
     
     def set_highlight_color(self, color: Optional[QColor]) -> None:
         """Set the highlight color for active move.
@@ -527,6 +544,14 @@ class MovesListModel(QAbstractTableModel):
             return move.fen_white
         elif logical_col == self.COL_FEN_BLACK:
             return move.fen_black
+        elif logical_col == self.COL_GAP_WHITE_2:
+            return move.gap_white_2
+        elif logical_col == self.COL_GAP_WHITE_3:
+            return move.gap_white_3
+        elif logical_col == self.COL_GAP_BLACK_2:
+            return move.gap_black_2
+        elif logical_col == self.COL_GAP_BLACK_3:
+            return move.gap_black_3
         
         return None
     
@@ -557,7 +582,8 @@ class MovesListModel(QAbstractTableModel):
                       "Best Black 2", "Best Black 3", "White Is Top 3", "Black Is Top 3",
                       "White Depth", "Black Depth", "Eco", "Opening Name", "Comment",
                       "White Capture", "Black Capture", "White Material", "Black Material",
-                      "FEN White", "FEN Black", "White SelDepth", "Black SelDepth"]
+                      "FEN White", "FEN Black", "White SelDepth", "Black SelDepth",
+                      "Gap White 2", "Gap White 3", "Gap Black 2", "Gap Black 3"]
             if 0 <= logical_col < len(headers):
                 return headers[logical_col]
         
@@ -648,6 +674,10 @@ class MovesListModel(QAbstractTableModel):
             COL_BLACK_MATERIAL: self.COL_BLACK_MATERIAL,
             COL_FEN_WHITE: self.COL_FEN_WHITE,
             COL_FEN_BLACK: self.COL_FEN_BLACK,
+            COL_GAP_WHITE_2: self.COL_GAP_WHITE_2,
+            COL_GAP_WHITE_3: self.COL_GAP_WHITE_3,
+            COL_GAP_BLACK_2: self.COL_GAP_BLACK_2,
+            COL_GAP_BLACK_3: self.COL_GAP_BLACK_3,
         }
         
         # Update visibility tracking (for internal state only)
@@ -672,6 +702,7 @@ class MovesListModel(QAbstractTableModel):
         This method clears the following fields for all moves:
         - eval_white, eval_black
         - cpl_white, cpl_black, cpl_white_2, cpl_white_3, cpl_black_2, cpl_black_3
+        - gap_white_2, gap_white_3, gap_black_2, gap_black_3
         - assess_white, assess_black
         - best_white, best_black, best_white_2, best_white_3, best_black_2, best_black_3
         - white_depth, black_depth, white_seldepth, black_seldepth
@@ -681,6 +712,7 @@ class MovesListModel(QAbstractTableModel):
         for move in self._moves:
             if (move.eval_white or move.eval_black or move.cpl_white or move.cpl_black or
                 move.cpl_white_2 or move.cpl_white_3 or move.cpl_black_2 or move.cpl_black_3 or
+                move.gap_white_2 or move.gap_white_3 or move.gap_black_2 or move.gap_black_3 or
                 move.assess_white or move.assess_black or
                 move.best_white or move.best_black or
                 move.best_white_2 or move.best_white_3 or move.best_black_2 or move.best_black_3 or
@@ -694,6 +726,10 @@ class MovesListModel(QAbstractTableModel):
                 move.cpl_white_3 = ""
                 move.cpl_black_2 = ""
                 move.cpl_black_3 = ""
+                move.gap_white_2 = ""
+                move.gap_white_3 = ""
+                move.gap_black_2 = ""
+                move.gap_black_3 = ""
                 move.assess_white = ""
                 move.assess_black = ""
                 move.best_white = ""

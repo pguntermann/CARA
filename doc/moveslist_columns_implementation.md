@@ -39,13 +39,13 @@ Column configuration is managed through a profile-based system:
 
 ### Current Column Count
 
-- Total columns: 34 (indices 0-33)
+- Total columns: 38 (indices 0-37)
 - When adding a new column, you MUST update `columnCount()` to return the new total
 - All column-related code must use `columnCount()` instead of hardcoded values for consistency
 
 ## Current Columns Reference
 
-The following 34 columns are currently implemented, organized by category:
+The following 38 columns are currently implemented, organized by category:
 
 ### Basic Columns
 
@@ -76,8 +76,19 @@ The following 34 columns are currently implemented, organized by category:
   - If checkmate is created (delivering mate): CPL = 0 (best move)
   - If checkmate is allowed (allowing opponent to mate): CPL = high value (blunder)
   - If both the position before the move and after the move are mate positions (forced mate sequences): CPL compares how many moves until checkmate (mate distance) - getting closer to mate is better, getting further from mate is worse
-- PV2/PV3 CPL: `|pv_score - eval_after_played_move|`
+- PV2/PV3 CPL: loss of the played move versus that line, clipped at 0. For White this is `max(0, pv_score - eval_after_played_move)`; for Black the sign is reversed. If the best move was played, CPL 2 and CPL 3 are 0.
 - If played move matches best move: CPL = 0
+
+### Gap Columns
+
+| Index | Constant | Display Name | Description |
+|-------|----------|--------------|-------------|
+| 34 | `COL_GAP_WHITE_2` | "Gap White 2" | How far White's second-best move is behind the best |
+| 35 | `COL_GAP_WHITE_3` | "Gap White 3" | How far White's third-best move is behind the best |
+| 36 | `COL_GAP_BLACK_2` | "Gap Black 2" | How far Black's second-best move is behind the best |
+| 37 | `COL_GAP_BLACK_3` | "Gap Black 3" | How far Black's third-best move is behind the best |
+
+**Gap Calculation**: Both scores come from the same search. For White, `max(0, best_score - other_score)`; for Black the sign is reversed. Mate-scale gaps are stored as `M` for White and `-M` for Black. Empty means the alternative line was missing.
 
 ### Best Moves Columns
 

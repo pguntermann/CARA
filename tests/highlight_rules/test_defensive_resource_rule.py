@@ -24,8 +24,10 @@ class TestDefensiveResourceRule(unittest.TestCase):
                 20: {
                     "white": {
                         "cpl": "5",
-                        "cpl_2": "120",
-                        "cpl_3": "130",
+                        "cpl_2": "0",
+                        "cpl_3": "0",
+                        "gap_2": "120",
+                        "gap_3": "130",
                         "eval": "-2.4",
                         "best": "Kf2",
                         "is_top3": True,
@@ -49,8 +51,10 @@ class TestDefensiveResourceRule(unittest.TestCase):
                 20: {
                     "white": {
                         "cpl": "5",
-                        "cpl_2": "40",
-                        "cpl_3": "50",
+                        "cpl_2": "0",
+                        "cpl_3": "0",
+                        "gap_2": "40",
+                        "gap_3": "50",
                         "eval": "-2.4",
                         "best": "Kf2",
                         "is_top3": True,

@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
     QToolButton,
 )
 from PyQt6.QtCore import Qt, QSize
-from PyQt6.QtGui import QColor, QFont, QPalette, QFocusEvent
+from PyQt6.QtGui import QColor, QFont, QPalette, QFocusEvent, QHideEvent, QMoveEvent
 from typing import Dict, Any, List, Optional, Set
 
 from app.models.column_profile_model import (
@@ -35,11 +35,14 @@ from app.models.column_profile_model import (
     COL_ASSESS_WHITE, COL_ASSESS_BLACK, COL_WHITE_DEPTH, COL_BLACK_DEPTH,
     COL_WHITE_SELDEPTH, COL_BLACK_SELDEPTH,
     COL_WHITE_CAPTURE, COL_BLACK_CAPTURE, COL_WHITE_MATERIAL, COL_BLACK_MATERIAL,
-    COL_ECO, COL_OPENING, COL_FEN_WHITE, COL_FEN_BLACK
+    COL_ECO, COL_OPENING, COL_FEN_WHITE, COL_FEN_BLACK,
+    COL_GAP_WHITE_2, COL_GAP_WHITE_3, COL_GAP_BLACK_2, COL_GAP_BLACK_3
 )
 from app.controllers.column_profile_controller import ColumnProfileController
 from app.utils.external_open import open_user_manual
 from app.utils.themed_icon import themed_icon_from_svg, SVG_MENU_INFO
+from app.views.widgets.caret_hover_tips import CaretHoverTips
+from app.views.widgets.hover_detail_popup import HoverDetailTip
 
 class MovesListProfileSetupDialog(QDialog):
     """Dialog for configuring moves list column visibility and order."""
@@ -55,6 +58,8 @@ class MovesListProfileSetupDialog(QDialog):
         super().__init__(parent)
         self.config = config
         self.profile_controller = profile_controller
+        self._tip_copy = None
+        self._caret_tips = None
         # Get model from controller (for signals and display names only)
         self.profile_model = profile_controller.get_profile_model()
         
@@ -79,7 +84,8 @@ class MovesListProfileSetupDialog(QDialog):
         self.column_categories = {
             "Basic Columns": [COL_NUM, COL_WHITE, COL_BLACK, COL_COMMENT],
             "Evaluation Columns": [COL_EVAL_WHITE, COL_EVAL_BLACK, COL_CPL_WHITE, COL_CPL_BLACK,
-                                  COL_CPL_WHITE_2, COL_CPL_WHITE_3, COL_CPL_BLACK_2, COL_CPL_BLACK_3],
+                                  COL_CPL_WHITE_2, COL_CPL_WHITE_3, COL_CPL_BLACK_2, COL_CPL_BLACK_3,
+                                  COL_GAP_WHITE_2, COL_GAP_WHITE_3, COL_GAP_BLACK_2, COL_GAP_BLACK_3],
             "Best Moves Columns": [
                 COL_BEST_WHITE, COL_BEST_BLACK, COL_BEST_WHITE_2, COL_BEST_WHITE_3,
                 COL_BEST_BLACK_2, COL_BEST_BLACK_3, COL_WHITE_IS_TOP3, COL_BLACK_IS_TOP3
@@ -95,6 +101,9 @@ class MovesListProfileSetupDialog(QDialog):
         height = dialog_config.get('height', 600)
         self.setMinimumSize(width, height)
         self.resize(width, height)
+
+        self._tip_copy = dialog_config["tooltips"]
+        self._caret_tips = CaretHoverTips(self.config, self, int(self._tip_copy["wrap_width"]))
         
         self._setup_ui()
         self._apply_styling()
@@ -298,10 +307,7 @@ class MovesListProfileSetupDialog(QDialog):
                 if column_name in all_column_names:
                     categorized_columns.add(column_name)
                     display_name = self.profile_model.get_column_display_name(column_name)
-                    checkbox = QCheckBox(display_name)
-                    checkbox.setProperty("column_name", column_name)
-                    checkbox.toggled.connect(lambda checked, name=column_name: self._on_checkbox_toggled(name, checked))
-                    self.column_checkboxes[column_name] = checkbox
+                    checkbox = self._create_column_checkbox(column_name, display_name)
                     group_layout.addWidget(checkbox)
             
             scroll_layout.addWidget(group)
@@ -316,10 +322,7 @@ class MovesListProfileSetupDialog(QDialog):
             
             for column_name in uncategorized:
                 display_name = self.profile_model.get_column_display_name(column_name)
-                checkbox = QCheckBox(display_name)
-                checkbox.setProperty("column_name", column_name)
-                checkbox.toggled.connect(lambda checked, name=column_name: self._on_checkbox_toggled(name, checked))
-                self.column_checkboxes[column_name] = checkbox
+                checkbox = self._create_column_checkbox(column_name, display_name)
                 group_layout.addWidget(checkbox)
             
             scroll_layout.addWidget(group)
@@ -329,6 +332,29 @@ class MovesListProfileSetupDialog(QDialog):
         layout.addWidget(self.available_columns_scroll)
         
         return panel
+
+    def _create_column_checkbox(self, column_name: str, display_name: str) -> QCheckBox:
+        """Create a left-panel checkbox and attach its configured hover tip."""
+        checkbox = QCheckBox(display_name)
+        checkbox.setProperty("column_name", column_name)
+        checkbox.toggled.connect(lambda checked, name=column_name: self._on_checkbox_toggled(name, checked))
+        self.column_checkboxes[column_name] = checkbox
+        tip_copy = self._tip_copy["columns"][column_name]
+        self._caret_tips.attach(
+            checkbox,
+            HoverDetailTip(tip_copy["title"], body=tip_copy["body"]),
+        )
+        return checkbox
+
+    def moveEvent(self, event: QMoveEvent) -> None:
+        super().moveEvent(event)
+        if self._caret_tips is not None:
+            self._caret_tips.hide()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        if self._caret_tips is not None:
+            self._caret_tips.hide()
+        super().hideEvent(event)
     
     def _create_right_panel(self) -> QWidget:
         """Create the right panel with visible columns in order and width editing."""

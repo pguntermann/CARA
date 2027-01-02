@@ -715,6 +715,165 @@
           }
         }
       },
+      "moveslist_profile_setup": {
+        "tooltips": {
+          "wrap_width": 320,
+          "columns": {
+            "col_num": {
+              "title": "#",
+              "body": "The move number in the game."
+            },
+            "col_white": {
+              "title": "White",
+              "body": "White's move in standard algebraic notation."
+            },
+            "col_black": {
+              "title": "Black",
+              "body": "Black's move in standard algebraic notation."
+            },
+            "col_comment": {
+              "title": "Comment",
+              "body": "The move comment from the PGN."
+            },
+            "col_eval_white": {
+              "title": "Eval White",
+              "body": "The evaluation after White's move, shown as a pawn score or as a mate score such as M3."
+            },
+            "col_eval_black": {
+              "title": "Eval Black",
+              "body": "The evaluation after Black's move, shown as a pawn score or as a mate score such as -M3."
+            },
+            "col_cpl_white": {
+              "title": "CPL White",
+              "body": "Centipawn loss for White's move: how much evaluation White lost by not playing the best move."
+            },
+            "col_cpl_black": {
+              "title": "CPL Black",
+              "body": "Centipawn loss for Black's move: how much evaluation Black lost by not playing the best move."
+            },
+            "col_cpl_white_2": {
+              "title": "CPL White 2",
+              "body": "How much worse White's played move was than the second-best engine move. The value is 0 when the played move is at least as good as that line, including when the best move was played."
+            },
+            "col_cpl_white_3": {
+              "title": "CPL White 3",
+              "body": "How much worse White's played move was than the third-best engine move. The value is 0 when the played move is at least as good as that line."
+            },
+            "col_cpl_black_2": {
+              "title": "CPL Black 2",
+              "body": "How much worse Black's played move was than the second-best engine move. The value is 0 when the played move is at least as good as that line, including when the best move was played."
+            },
+            "col_cpl_black_3": {
+              "title": "CPL Black 3",
+              "body": "How much worse Black's played move was than the third-best engine move. The value is 0 when the played move is at least as good as that line."
+            },
+            "col_gap_white_2": {
+              "title": "Gap White 2",
+              "body": "How far White's second-best move is behind the best move. Mate-scale gaps are shown as M. Empty if the second-best line was not available."
+            },
+            "col_gap_white_3": {
+              "title": "Gap White 3",
+              "body": "How far White's third-best move is behind the best move. Mate-scale gaps are shown as M. Empty if the third-best line was not available."
+            },
+            "col_gap_black_2": {
+              "title": "Gap Black 2",
+              "body": "How far Black's second-best move is behind the best move. Mate-scale gaps are shown as -M. Empty if the second-best line was not available."
+            },
+            "col_gap_black_3": {
+              "title": "Gap Black 3",
+              "body": "How far Black's third-best move is behind the best move. Mate-scale gaps are shown as -M. Empty if the third-best line was not available."
+            },
+            "col_best_white": {
+              "title": "Best White",
+              "body": "The engine's best move for White, in standard algebraic notation."
+            },
+            "col_best_black": {
+              "title": "Best Black",
+              "body": "The engine's best move for Black, in standard algebraic notation."
+            },
+            "col_best_white_2": {
+              "title": "Best White 2",
+              "body": "The engine's second-best move for White."
+            },
+            "col_best_white_3": {
+              "title": "Best White 3",
+              "body": "The engine's third-best move for White."
+            },
+            "col_best_black_2": {
+              "title": "Best Black 2",
+              "body": "The engine's second-best move for Black."
+            },
+            "col_best_black_3": {
+              "title": "Best Black 3",
+              "body": "The engine's third-best move for Black."
+            },
+            "col_white_is_top3": {
+              "title": "White Is Top 3",
+              "body": "Shows a check mark if White's played move matches one of the engine's top three moves."
+            },
+            "col_black_is_top3": {
+              "title": "Black Is Top 3",
+              "body": "Shows a check mark if Black's played move matches one of the engine's top three moves."
+            },
+            "col_assess_white": {
+              "title": "Assess White",
+              "body": "The quality assessment for White's move, such as Best Move, Inaccuracy, or Blunder. The thresholds are set in the classification settings."
+            },
+            "col_assess_black": {
+              "title": "Assess Black",
+              "body": "The quality assessment for Black's move. The thresholds are set in the classification settings."
+            },
+            "col_white_depth": {
+              "title": "White Depth",
+              "body": "The engine search depth used when analyzing White's move."
+            },
+            "col_black_depth": {
+              "title": "Black Depth",
+              "body": "The engine search depth used when analyzing Black's move."
+            },
+            "col_white_seldepth": {
+              "title": "White SelDepth",
+              "body": "The engine selective depth for White's move. If the engine does not report selective depth on every line, the displayed value is at least the search depth."
+            },
+            "col_black_seldepth": {
+              "title": "Black SelDepth",
+              "body": "The engine selective depth for Black's move. If the engine does not report selective depth on every line, the displayed value is at least the search depth."
+            },
+            "col_white_capture": {
+              "title": "White Capture",
+              "body": "The piece captured by White's move."
+            },
+            "col_black_capture": {
+              "title": "Black Capture",
+              "body": "The piece captured by Black's move."
+            },
+            "col_white_material": {
+              "title": "White Material",
+              "body": "White's material balance in centipawns after the move."
+            },
+            "col_black_material": {
+              "title": "Black Material",
+              "body": "Black's material balance in centipawns after the move."
+            },
+            "col_eco": {
+              "title": "Eco",
+              "body": "The ECO opening code for this position."
+            },
+            "col_opening": {
+              "title": "Opening Name",
+              "body": "The opening name from the ECO database."
+            },
+            "col_fen_white": {
+              "title": "FEN White",
+              "body": "The FEN of the position after White's move."
+            },
+            "col_fen_black": {
+              "title": "FEN Black",
+              "body": "The FEN of the position after Black's move."
+            }
+          }
+        }
+      },
       "ai_model_settings": {
         "default_custom_base_url": "http://localhost:1234/v1",
         "custom_endpoint_disclaimer": {

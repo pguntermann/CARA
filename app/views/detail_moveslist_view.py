@@ -23,7 +23,8 @@ from app.models.column_profile_model import (COL_NUM, COL_WHITE, COL_BLACK, COL_
                                              COL_WHITE_IS_TOP3, COL_BLACK_IS_TOP3, COL_WHITE_DEPTH, COL_BLACK_DEPTH,
                                              COL_WHITE_SELDEPTH, COL_BLACK_SELDEPTH,
                                              COL_ECO, COL_OPENING, COL_COMMENT, COL_WHITE_CAPTURE, COL_BLACK_CAPTURE,
-                                             COL_WHITE_MATERIAL, COL_BLACK_MATERIAL, COL_FEN_WHITE, COL_FEN_BLACK)
+                                             COL_WHITE_MATERIAL, COL_BLACK_MATERIAL, COL_FEN_WHITE, COL_FEN_BLACK,
+                                             COL_GAP_WHITE_2, COL_GAP_WHITE_3, COL_GAP_BLACK_2, COL_GAP_BLACK_3)
 
 
 class DetailMovesListView(QWidget):
@@ -750,6 +751,10 @@ class DetailMovesListView(QWidget):
             MovesListModel.COL_BLACK_MATERIAL: COL_BLACK_MATERIAL,
             MovesListModel.COL_FEN_WHITE: COL_FEN_WHITE,
             MovesListModel.COL_FEN_BLACK: COL_FEN_BLACK,
+            MovesListModel.COL_GAP_WHITE_2: COL_GAP_WHITE_2,
+            MovesListModel.COL_GAP_WHITE_3: COL_GAP_WHITE_3,
+            MovesListModel.COL_GAP_BLACK_2: COL_GAP_BLACK_2,
+            MovesListModel.COL_GAP_BLACK_3: COL_GAP_BLACK_3,
         }
         
         # Apply visibility for all columns
@@ -826,6 +831,10 @@ class DetailMovesListView(QWidget):
             MovesListModel.COL_BLACK_MATERIAL: COL_BLACK_MATERIAL,
             MovesListModel.COL_FEN_WHITE: COL_FEN_WHITE,
             MovesListModel.COL_FEN_BLACK: COL_FEN_BLACK,
+            MovesListModel.COL_GAP_WHITE_2: COL_GAP_WHITE_2,
+            MovesListModel.COL_GAP_WHITE_3: COL_GAP_WHITE_3,
+            MovesListModel.COL_GAP_BLACK_2: COL_GAP_BLACK_2,
+            MovesListModel.COL_GAP_BLACK_3: COL_GAP_BLACK_3,
         }
         
         # Set widths for all columns (including hidden ones)
@@ -907,6 +916,10 @@ class DetailMovesListView(QWidget):
             COL_BLACK_MATERIAL: MovesListModel.COL_BLACK_MATERIAL,
             COL_FEN_WHITE: MovesListModel.COL_FEN_WHITE,
             COL_FEN_BLACK: MovesListModel.COL_FEN_BLACK,
+            COL_GAP_WHITE_2: MovesListModel.COL_GAP_WHITE_2,
+            COL_GAP_WHITE_3: MovesListModel.COL_GAP_WHITE_3,
+            COL_GAP_BLACK_2: MovesListModel.COL_GAP_BLACK_2,
+            COL_GAP_BLACK_3: MovesListModel.COL_GAP_BLACK_3,
         }
         
         # Get column visibility to only apply order to visible columns
@@ -979,6 +992,10 @@ class DetailMovesListView(QWidget):
             MovesListModel.COL_BLACK_MATERIAL: COL_BLACK_MATERIAL,
             MovesListModel.COL_FEN_WHITE: COL_FEN_WHITE,
             MovesListModel.COL_FEN_BLACK: COL_FEN_BLACK,
+            MovesListModel.COL_GAP_WHITE_2: COL_GAP_WHITE_2,
+            MovesListModel.COL_GAP_WHITE_3: COL_GAP_WHITE_3,
+            MovesListModel.COL_GAP_BLACK_2: COL_GAP_BLACK_2,
+            MovesListModel.COL_GAP_BLACK_3: COL_GAP_BLACK_3,
         }
         
         # Get which column is the last visible one by visual index (it stretches)
@@ -1058,6 +1075,10 @@ class DetailMovesListView(QWidget):
             MovesListModel.COL_BLACK_MATERIAL: COL_BLACK_MATERIAL,
             MovesListModel.COL_FEN_WHITE: COL_FEN_WHITE,
             MovesListModel.COL_FEN_BLACK: COL_FEN_BLACK,
+            MovesListModel.COL_GAP_WHITE_2: COL_GAP_WHITE_2,
+            MovesListModel.COL_GAP_WHITE_3: COL_GAP_WHITE_3,
+            MovesListModel.COL_GAP_BLACK_2: COL_GAP_BLACK_2,
+            MovesListModel.COL_GAP_BLACK_3: COL_GAP_BLACK_3,
         }
 
         visible_order: List[str] = []

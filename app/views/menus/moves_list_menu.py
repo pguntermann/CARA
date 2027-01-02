@@ -142,6 +142,10 @@ def rebuild_moves_list_menu(mw) -> None:
         COL_OPENING,
         COL_FEN_WHITE,
         COL_FEN_BLACK,
+        COL_GAP_WHITE_2,
+        COL_GAP_WHITE_3,
+        COL_GAP_BLACK_2,
+        COL_GAP_BLACK_3,
     )
 
     column_categories = {
@@ -155,6 +159,10 @@ def rebuild_moves_list_menu(mw) -> None:
             COL_CPL_WHITE_3,
             COL_CPL_BLACK_2,
             COL_CPL_BLACK_3,
+            COL_GAP_WHITE_2,
+            COL_GAP_WHITE_3,
+            COL_GAP_BLACK_2,
+            COL_GAP_BLACK_3,
         ],
         "Best Moves Columns": [
             COL_BEST_WHITE,

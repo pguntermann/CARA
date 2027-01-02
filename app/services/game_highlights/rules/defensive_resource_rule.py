@@ -65,7 +65,9 @@ class DefensiveResourceRule(HighlightRule):
             return []
 
         # When PV2/PV3 exist, require them to be clearly worse (only defense).
-        if half.cpl_2 and half.cpl_3 and not half.alt_cpls_above(_ALT_DEFENSE_CPL):
+        alt_2 = half.gap_2 or half.cpl_2
+        alt_3 = half.gap_3 or half.cpl_3
+        if alt_2 and alt_3 and not half.alt_gaps_above(_ALT_DEFENSE_CPL):
             return []
 
         improvement = half.eval_improvement_cp()

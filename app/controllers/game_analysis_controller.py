@@ -937,29 +937,37 @@ class GameAnalysisController(QObject):
                 classification_thresholds, material_sacrifice=0
             )
         
-        # Calculate CPL for PV2 and PV3 (use mover's PV2/PV3 scores from position-before; same convention as _best_move_evaluation)
+        # Calculate CPL and gap for PV2 and PV3 (use mover's PV2/PV3 scores from position-before;
+        # same convention as _best_move_evaluation). A line exists when a move was reported.
         pv2_ref = self._best_move_pv2_score if is_white_move else self._best_move_pv2_score_black
         pv3_ref = self._best_move_pv3_score if is_white_move else self._best_move_pv3_score_black
+        best_score = self._best_move_evaluation if self._best_move_evaluation is not None else 0.0
         cpl_white_2_str = ""
         cpl_white_3_str = ""
         cpl_black_2_str = ""
         cpl_black_3_str = ""
+        gap_white_2_str = ""
+        gap_white_3_str = ""
+        gap_black_2_str = ""
+        gap_black_3_str = ""
         
         if not is_book_move:
+            cpl_2_str, gap_2_str = MoveAnalysisService.format_pv_alternative(
+                self._best_move_pv2, pv2_ref, best_score, eval_after, is_white_move
+            )
+            cpl_3_str, gap_3_str = MoveAnalysisService.format_pv_alternative(
+                self._best_move_pv3, pv3_ref, best_score, eval_after, is_white_move
+            )
             if is_white_move:
-                if pv2_ref != 0.0:
-                    cpl_2 = MoveAnalysisService.calculate_pv_cpl(pv2_ref, eval_after, is_white_move)
-                    cpl_white_2_str = MoveAnalysisService.format_cpl(cpl_2)
-                if pv3_ref != 0.0:
-                    cpl_3 = MoveAnalysisService.calculate_pv_cpl(pv3_ref, eval_after, is_white_move)
-                    cpl_white_3_str = MoveAnalysisService.format_cpl(cpl_3)
+                cpl_white_2_str = cpl_2_str
+                cpl_white_3_str = cpl_3_str
+                gap_white_2_str = gap_2_str
+                gap_white_3_str = gap_3_str
             else:
-                if pv2_ref != 0.0:
-                    cpl_2 = MoveAnalysisService.calculate_pv_cpl(pv2_ref, eval_after, is_white_move)
-                    cpl_black_2_str = MoveAnalysisService.format_cpl(cpl_2)
-                if pv3_ref != 0.0:
-                    cpl_3 = MoveAnalysisService.calculate_pv_cpl(pv3_ref, eval_after, is_white_move)
-                    cpl_black_3_str = MoveAnalysisService.format_cpl(cpl_3)
+                cpl_black_2_str = cpl_2_str
+                cpl_black_3_str = cpl_3_str
+                gap_black_2_str = gap_2_str
+                gap_black_3_str = gap_3_str
         
         # Format evaluation
         eval_str = MoveAnalysisService.format_evaluation(eval_after, is_mate, mate_moves, is_white_move)
@@ -1008,6 +1016,8 @@ class GameAnalysisController(QObject):
                 move_data.cpl_white = cpl_str
                 move_data.cpl_white_2 = cpl_white_2_str
                 move_data.cpl_white_3 = cpl_white_3_str
+                move_data.gap_white_2 = gap_white_2_str
+                move_data.gap_white_3 = gap_white_3_str
                 move_data.assess_white = assess
                 # Best alternative moves are for white (from position before white's move)
                 if not is_book_move:
@@ -1027,6 +1037,8 @@ class GameAnalysisController(QObject):
                     move_data.best_white = ""
                     move_data.best_white_2 = ""
                     move_data.best_white_3 = ""
+                    move_data.gap_white_2 = ""
+                    move_data.gap_white_3 = ""
                     move_data.white_depth = 0
                     move_data.white_seldepth = 0
                     move_data.white_is_top3 = False
@@ -1054,6 +1066,8 @@ class GameAnalysisController(QObject):
                 move_data.cpl_black = cpl_str
                 move_data.cpl_black_2 = cpl_black_2_str
                 move_data.cpl_black_3 = cpl_black_3_str
+                move_data.gap_black_2 = gap_black_2_str
+                move_data.gap_black_3 = gap_black_3_str
                 move_data.assess_black = assess
                 # Best alternative moves are for black (from position before black's move)
                 if not is_book_move:
@@ -1073,6 +1087,8 @@ class GameAnalysisController(QObject):
                     move_data.best_black = ""
                     move_data.best_black_2 = ""
                     move_data.best_black_3 = ""
+                    move_data.gap_black_2 = ""
+                    move_data.gap_black_3 = ""
                     move_data.black_depth = 0
                     move_data.black_seldepth = 0
                     move_data.black_is_top3 = False

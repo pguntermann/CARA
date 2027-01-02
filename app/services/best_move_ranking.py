@@ -16,6 +16,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 from app.models.moveslist_model import MoveData
 from app.services.game_highlights.base_rule import HighlightRule
 from app.services.game_highlights.half_move import make_rule_context
+from app.services.move_analysis_service import MoveAnalysisService
 
 EVAL_IMPROVEMENT_CAP_CP = 500.0
 SEARCH_NOISE_GAIN_CP = 250.0
@@ -134,11 +135,19 @@ def is_capture_or_material_grab(
 
 def is_only_move(move: MoveData, *, is_white: bool, good_move_max_cpl: float) -> bool:
     """True when PV2 is already outside the good-move window (a unique engine find)."""
-    raw = move.cpl_white_2 if is_white else move.cpl_black_2
-    cpl_2 = _parse_optional_float(raw or "")
-    if cpl_2 is None:
+    gap_2 = alternative_gap_2(move, is_white=is_white)
+    if gap_2 is None:
         return False
-    return cpl_2 >= float(good_move_max_cpl)
+    return gap_2 >= float(good_move_max_cpl)
+
+
+def alternative_gap_2(move: MoveData, *, is_white: bool) -> Optional[float]:
+    """Parsed gap to PV2, falling back to CPL 2 for analyses stored before gaps existed."""
+    if is_white:
+        raw = MoveAnalysisService.alternative_distance(move.gap_white_2, move.cpl_white_2)
+    else:
+        raw = MoveAnalysisService.alternative_distance(move.gap_black_2, move.cpl_black_2)
+    return MoveAnalysisService.parse_gap(raw)
 
 
 def gain_discount_reason(
@@ -209,7 +218,11 @@ def format_best_move_tip(
 
     if only_move:
         if only_move_cpl2 is not None:
-            details.append(("Only move", f"next-best CPL {only_move_cpl2:.0f}"))
+            if only_move_cpl2 >= MoveAnalysisService.MATE_GAP_DISPLAY_MIN:
+                gap_text = "M"
+            else:
+                gap_text = f"{only_move_cpl2:.0f}"
+            details.append(("Only move", f"next-best gap {gap_text}"))
         else:
             details.append(("Only move", "no close alternative"))
 
@@ -338,14 +351,12 @@ def select_top_best_moves(
         eval_field = "eval_white"
         move_field = "white_move"
         best_field = "best_white"
-        cpl2_field = "cpl_white_2"
     else:
         cpl_field = "cpl_black"
         assess_field = "assess_black"
         eval_field = "eval_black"
         move_field = "black_move"
         best_field = "best_black"
-        cpl2_field = "cpl_black_2"
 
     candidates: List[_Candidate] = []
     for index, move in enumerate(moves):
@@ -367,7 +378,7 @@ def select_top_best_moves(
             continue
         display_gain = display_eval_gain_cp(moves, index, is_white, parse_eval)
         prev = moves[index - 1] if index > 0 else None
-        cpl2 = _parse_optional_float(getattr(move, cpl2_field, "") or "")
+        cpl2 = alternative_gap_2(move, is_white=is_white)
         candidates.append(
             _Candidate(
                 move_number=move.move_number,

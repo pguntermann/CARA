@@ -48,6 +48,8 @@ def _apply_side_analysis(move: MoveData, side: str, fields: Dict[str, Any]) -> N
         "cpl": f"cpl_{prefix}",
         "cpl_2": f"cpl_{prefix}_2",
         "cpl_3": f"cpl_{prefix}_3",
+        "gap_2": f"gap_{prefix}_2",
+        "gap_3": f"gap_{prefix}_3",
         "assess": f"assess_{prefix}",
         "eval": f"eval_{prefix}",
         "best": f"best_{prefix}",
@@ -104,7 +106,7 @@ def moves_from_pgn(
         }
 
     Short keys (``cpl``, ``assess``, ``eval``, ``best``, ``best_2``, ``best_3``,
-    ``cpl_2``, ``cpl_3``, ``is_top3``, ``depth``) map onto the matching
+    ``cpl_2``, ``cpl_3``, ``gap_2``, ``gap_3``, ``is_top3``, ``depth``) map onto the matching
     ``MoveData`` attributes. Full attribute names are also accepted.
     """
     analysis = analysis or {}

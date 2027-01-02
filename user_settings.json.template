@@ -137,6 +137,22 @@
         "col_cpl_black_3": {
           "visible": false,
           "width": 90
+        },
+        "col_gap_white_2": {
+          "visible": false,
+          "width": 0
+        },
+        "col_gap_white_3": {
+          "visible": false,
+          "width": 0
+        },
+        "col_gap_black_2": {
+          "visible": false,
+          "width": 0
+        },
+        "col_gap_black_3": {
+          "visible": false,
+          "width": 0
         }
       }
     },
@@ -277,6 +293,22 @@
         "col_cpl_black_3": {
           "visible": false,
           "width": 0
+        },
+        "col_gap_white_2": {
+          "visible": false,
+          "width": 90
+        },
+        "col_gap_white_3": {
+          "visible": false,
+          "width": 90
+        },
+        "col_gap_black_2": {
+          "visible": false,
+          "width": 90
+        },
+        "col_gap_black_3": {
+          "visible": false,
+          "width": 90
         }
       }
     },
@@ -417,6 +449,22 @@
         "col_cpl_black_3": {
           "visible": false,
           "width": 0
+        },
+        "col_gap_white_2": {
+          "visible": false,
+          "width": 0
+        },
+        "col_gap_white_3": {
+          "visible": false,
+          "width": 0
+        },
+        "col_gap_black_2": {
+          "visible": false,
+          "width": 0
+        },
+        "col_gap_black_3": {
+          "visible": false,
+          "width": 0
         }
       },
       "column_order": [
@@ -443,7 +491,11 @@
         "col_best_black_3",
         "col_eco",
         "col_opening",
-        "col_comment"
+        "col_comment",
+        "col_gap_white_2",
+        "col_gap_white_3",
+        "col_gap_black_2",
+        "col_gap_black_3"
       ]
     },
     "Game Analysis - White Side": {
@@ -583,6 +635,22 @@
         "col_cpl_black_3": {
           "visible": false,
           "width": 0
+        },
+        "col_gap_white_2": {
+          "visible": false,
+          "width": 0
+        },
+        "col_gap_white_3": {
+          "visible": false,
+          "width": 0
+        },
+        "col_gap_black_2": {
+          "visible": false,
+          "width": 0
+        },
+        "col_gap_black_3": {
+          "visible": false,
+          "width": 0
         }
       },
       "column_order": [
@@ -618,7 +686,11 @@
         "col_white_material",
         "col_black_material",
         "col_fen_white",
-        "col_fen_black"
+        "col_fen_black",
+        "col_gap_white_2",
+        "col_gap_white_3",
+        "col_gap_black_2",
+        "col_gap_black_3"
       ]
     },
     "Game Analysis - Black Side": {
@@ -758,6 +830,22 @@
         "col_cpl_black_3": {
           "visible": true,
           "width": 85
+        },
+        "col_gap_white_2": {
+          "visible": false,
+          "width": 0
+        },
+        "col_gap_white_3": {
+          "visible": false,
+          "width": 0
+        },
+        "col_gap_black_2": {
+          "visible": false,
+          "width": 0
+        },
+        "col_gap_black_3": {
+          "visible": false,
+          "width": 0
         }
       },
       "column_order": [
@@ -793,7 +881,11 @@
         "col_white_material",
         "col_black_material",
         "col_fen_white",
-        "col_fen_black"
+        "col_fen_black",
+        "col_gap_white_2",
+        "col_gap_white_3",
+        "col_gap_black_2",
+        "col_gap_black_3"
       ]
     }
   },

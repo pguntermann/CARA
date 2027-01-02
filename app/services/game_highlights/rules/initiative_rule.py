@@ -43,7 +43,7 @@ class InitiativeRule(HighlightRule):
             return []
 
         # Higher priority when the opponent had few decent alternatives.
-        priority = 30 if reply.alt_cpls_above(_MIN_OPPONENT_CPL) else 28
+        priority = 30 if reply.alt_gaps_above(_MIN_OPPONENT_CPL) else 28
         return [
             make_highlight(
                 half,

@@ -15,6 +15,7 @@ from app.models.moveslist_model import MoveData
 from app.services.game_highlights.base_rule import GameHighlight, RuleContext
 from app.services.game_highlights.constants import PIECE_VALUES
 from app.services.game_highlights.helpers import parse_evaluation, parse_fen, parse_destination_square
+from app.services.move_analysis_service import MoveAnalysisService
 from app.utils.material_tracker import calculate_material_count
 
 # Capture values within this many centipawns count as an equal trade.
@@ -55,6 +56,8 @@ class HalfMoveContext:
     is_top3: bool = False
     cpl_2: str = ""
     cpl_3: str = ""
+    gap_2: str = ""
+    gap_3: str = ""
     _board_before: Optional[chess.Board] = field(default=None, repr=False, compare=False)
     _board_after: Optional[chess.Board] = field(default=None, repr=False, compare=False)
 
@@ -183,6 +186,18 @@ class HalfMoveContext:
         """Parse PV3 CPL, or None if missing/invalid."""
         return _parse_optional_float(self.cpl_3)
 
+    def gap_2_float(self) -> Optional[float]:
+        """Parse PV2 gap, falling back to CPL 2 for older analyses."""
+        return MoveAnalysisService.parse_gap(
+            MoveAnalysisService.alternative_distance(self.gap_2, self.cpl_2)
+        )
+
+    def gap_3_float(self) -> Optional[float]:
+        """Parse PV3 gap, falling back to CPL 3 for older analyses."""
+        return MoveAnalysisService.parse_gap(
+            MoveAnalysisService.alternative_distance(self.gap_3, self.cpl_3)
+        )
+
     def is_near_best(self, cpl_max: float = 10) -> bool:
         """True if this ply's CPL is present and strictly below ``cpl_max``."""
         cpl = self.cpl_float()
@@ -252,27 +267,35 @@ class HalfMoveContext:
             return True
         return self.is_mistake(min_cpl=float(self.context.inaccuracy_max_cpl))
 
-    def alt_cpls_below(self, max_cpl: float) -> bool:
-        """True if both PV2 and PV3 CPLs are present and strictly below ``max_cpl``."""
-        cpl_2 = self.cpl_2_float()
-        cpl_3 = self.cpl_3_float()
+    def alt_gaps_below(self, max_gap: float) -> bool:
+        """True if both PV2 and PV3 gaps are present and strictly below ``max_gap``."""
+        gap_2 = self.gap_2_float()
+        gap_3 = self.gap_3_float()
         return (
-            cpl_2 is not None
-            and cpl_3 is not None
-            and cpl_2 < max_cpl
-            and cpl_3 < max_cpl
+            gap_2 is not None
+            and gap_3 is not None
+            and gap_2 < max_gap
+            and gap_3 < max_gap
         )
 
-    def alt_cpls_above(self, min_cpl: float) -> bool:
-        """True if both PV2 and PV3 CPLs are present and strictly above ``min_cpl``."""
-        cpl_2 = self.cpl_2_float()
-        cpl_3 = self.cpl_3_float()
+    def alt_gaps_above(self, min_gap: float) -> bool:
+        """True if both PV2 and PV3 gaps are present and strictly above ``min_gap``."""
+        gap_2 = self.gap_2_float()
+        gap_3 = self.gap_3_float()
         return (
-            cpl_2 is not None
-            and cpl_3 is not None
-            and cpl_2 > min_cpl
-            and cpl_3 > min_cpl
+            gap_2 is not None
+            and gap_3 is not None
+            and gap_2 > min_gap
+            and gap_3 > min_gap
         )
+
+    def alt_cpls_below(self, max_cpl: float) -> bool:
+        """Compatibility alias for ``alt_gaps_below``."""
+        return self.alt_gaps_below(max_cpl)
+
+    def alt_cpls_above(self, min_cpl: float) -> bool:
+        """Compatibility alias for ``alt_gaps_above``."""
+        return self.alt_gaps_above(min_cpl)
 
     def eval_change_through(self, later: "HalfMoveContext") -> Optional[float]:
         """Mover-perspective eval change from this ply's before-eval to ``later``'s after-eval.
@@ -589,6 +612,8 @@ def half_move_for(
             is_top3=bool(move.white_is_top3),
             cpl_2=move.cpl_white_2 or "",
             cpl_3=move.cpl_white_3 or "",
+            gap_2=move.gap_white_2 or "",
+            gap_3=move.gap_white_3 or "",
         )
 
     san = move.black_move or ""
@@ -610,6 +635,8 @@ def half_move_for(
         is_top3=bool(move.black_is_top3),
         cpl_2=move.cpl_black_2 or "",
         cpl_3=move.cpl_black_3 or "",
+        gap_2=move.gap_black_2 or "",
+        gap_3=move.gap_black_3 or "",
     )
 
 

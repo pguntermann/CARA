@@ -28,7 +28,7 @@ class TacticalOpportunityRule(HighlightRule):
         if not half.is_mistake():
             return []
 
-        multiple = half.alt_cpls_below(_MULTIPLE_ALT_CPL_MAX)
+        multiple = half.alt_gaps_below(_MULTIPLE_ALT_CPL_MAX)
         if multiple:
             description = (
                 f"{half.side_name} missed multiple tactical opportunities "

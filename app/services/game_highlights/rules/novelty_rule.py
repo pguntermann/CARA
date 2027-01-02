@@ -49,10 +49,10 @@ class NoveltyRule(HighlightRule):
         ]
 
     def _is_near_top_novelty(self, half: HalfMoveContext, cpl: Optional[float]) -> bool:
-        """True if the move is within 20cp of the 2nd-best engine line."""
+        """True if the played move is within 20cp of the 2nd-best engine line."""
         if cpl is None:
             return False
         cpl_2 = half.cpl_2_float()
         if cpl_2 is None:
             return False
-        return cpl < cpl_2 + 20
+        return cpl_2 <= 20

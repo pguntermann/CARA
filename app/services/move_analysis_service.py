@@ -168,6 +168,72 @@ class MoveAnalysisService:
         else:
             signed_cpl = eval_after - pv_score
         return max(0.0, signed_cpl)
+
+    # Mate scores are stored near ±10000. Gaps at or above this are shown as M / -M.
+    MATE_GAP_DISPLAY_MIN = 9000.0
+    MATE_GAP_VALUE = 10000.0
+
+    @staticmethod
+    def calculate_gap(best_score: float, other_score: float, is_white_move: bool) -> float:
+        """Centipawns by which another engine line is behind the best line.
+
+        Both scores come from the same search, from White's point of view.
+        """
+        gap = best_score - other_score if is_white_move else other_score - best_score
+        return max(0.0, gap)
+
+    @staticmethod
+    def format_gap(gap: float, is_white_move: bool) -> str:
+        """Format a gap for storage and display.
+
+        Mate-scale gaps are stored as ``M`` for White and ``-M`` for Black.
+        """
+        if gap >= MoveAnalysisService.MATE_GAP_DISPLAY_MIN:
+            return "M" if is_white_move else "-M"
+        return f"{int(gap)}"
+
+    @staticmethod
+    def parse_gap(raw: Optional[str]) -> Optional[float]:
+        """Parse a stored gap or fallback CPL value.
+
+        ``M`` and ``-M`` are mate-scale gaps. Empty or invalid values return None.
+        """
+        if raw is None:
+            return None
+        text = str(raw).strip()
+        if not text:
+            return None
+        if text == "M" or text == "-M":
+            return MoveAnalysisService.MATE_GAP_VALUE
+        try:
+            return float(text)
+        except (ValueError, TypeError):
+            return None
+
+    @staticmethod
+    def alternative_distance(gap: str, cpl: str) -> str:
+        """Prefer a stored gap; fall back to CPL 2/3 for older analyses."""
+        return gap or cpl or ""
+
+    @staticmethod
+    def format_pv_alternative(
+        pv_move: str,
+        pv_score: float,
+        best_score: float,
+        eval_after: float,
+        is_white_move: bool,
+    ) -> tuple[str, str]:
+        """Return ``(cpl, gap)`` for one alternative line, or empty strings if missing."""
+        if not pv_move:
+            return "", ""
+        cpl = MoveAnalysisService.format_cpl(
+            MoveAnalysisService.calculate_pv_cpl(pv_score, eval_after, is_white_move)
+        )
+        gap = MoveAnalysisService.format_gap(
+            MoveAnalysisService.calculate_gap(best_score, pv_score, is_white_move),
+            is_white_move,
+        )
+        return cpl, gap
     
     @staticmethod
     def is_move_in_top3(

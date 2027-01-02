@@ -34,6 +34,7 @@ def _white(
     assess: str = "Best Move",
     cpl: str = "0",
     cpl_2: str = "",
+    gap_2: str = "",
     eval_white: str = "",
     eval_black: str = "",
     capture: str = "",
@@ -46,6 +47,7 @@ def _white(
         assess_white=assess,
         cpl_white=cpl,
         cpl_white_2=cpl_2,
+        gap_white_2=gap_2,
         eval_white=eval_white,
         eval_black=eval_black,
         white_capture=capture,
@@ -250,7 +252,7 @@ class TestBestMoveSelectionReason(unittest.TestCase):
             details,
             (
                 ("Tactic", "fork"),
-                ("Only move", "next-best CPL 80"),
+                ("Only move", "next-best gap 80"),
                 ("Eval jump", "ignored (capture)"),
             ),
         )
@@ -292,7 +294,7 @@ class TestBestMoveSelectionReason(unittest.TestCase):
             _white(2, "d4", eval_white="+0.40", eval_black="+0.20", cpl_2="80"),
         ]
         top = _svc()._find_top_best_moves(moves, is_white=True, count=1)
-        self.assertIn(("Only move", "next-best CPL 80"), top[0].tip_details)
+        self.assertIn(("Only move", "next-best gap 80"), top[0].tip_details)
 
     def test_good_filler_tooltip(self) -> None:
         moves = [

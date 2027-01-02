@@ -46,7 +46,7 @@ class TacticalResourceRule(HighlightRule):
         if not self._is_tactical_resource(half):
             return []
 
-        clearly_best = half.alt_cpls_above(_CLEARLY_BEST_ALT_CPL)
+        clearly_best = half.alt_gaps_above(_CLEARLY_BEST_ALT_CPL)
         label = "clearly best tactical resource" if clearly_best else "strong tactical resource"
         return [
             make_highlight(

@@ -42,6 +42,10 @@ COL_WHITE_MATERIAL = "col_white_material"
 COL_BLACK_MATERIAL = "col_black_material"
 COL_FEN_WHITE = "col_fen_white"
 COL_FEN_BLACK = "col_fen_black"
+COL_GAP_WHITE_2 = "col_gap_white_2"
+COL_GAP_WHITE_3 = "col_gap_white_3"
+COL_GAP_BLACK_2 = "col_gap_black_2"
+COL_GAP_BLACK_3 = "col_gap_black_3"
 
 
 class ColumnProfile:
@@ -113,7 +117,9 @@ class ColumnProfile:
                 COL_ECO: 60, COL_OPENING: 150, COL_COMMENT: 200,
                 COL_WHITE_CAPTURE: 80, COL_BLACK_CAPTURE: 80,
                 COL_WHITE_MATERIAL: 100, COL_BLACK_MATERIAL: 100,
-                COL_FEN_WHITE: 200, COL_FEN_BLACK: 200
+                COL_FEN_WHITE: 200, COL_FEN_BLACK: 200,
+                COL_GAP_WHITE_2: 90, COL_GAP_WHITE_3: 90,
+                COL_GAP_BLACK_2: 90, COL_GAP_BLACK_3: 90
             }
             return default_widths.get(column_name, 100)
         if "width" not in col_config:
@@ -134,7 +140,9 @@ class ColumnProfile:
                 COL_ECO: 60, COL_OPENING: 150, COL_COMMENT: 200,
                 COL_WHITE_CAPTURE: 80, COL_BLACK_CAPTURE: 80,
                 COL_WHITE_MATERIAL: 100, COL_BLACK_MATERIAL: 100,
-                COL_FEN_WHITE: 200, COL_FEN_BLACK: 200
+                COL_FEN_WHITE: 200, COL_FEN_BLACK: 200,
+                COL_GAP_WHITE_2: 90, COL_GAP_WHITE_3: 90,
+                COL_GAP_BLACK_2: 90, COL_GAP_BLACK_3: 90
             }
             return default_widths.get(column_name, 100)
         return col_config["width"]
@@ -160,7 +168,11 @@ class ColumnProfile:
             List of column names in display order.
         """
         if self.column_order:
-            return self.column_order.copy()
+            order = self.column_order.copy()
+            for name in default_order:
+                if name not in order:
+                    order.append(name)
+            return order
         return default_order.copy()
     
     def set_column_order(self, column_order: List[str]) -> None:
@@ -216,7 +228,8 @@ class ColumnProfileModel(QObject):
             COL_WHITE_DEPTH, COL_BLACK_DEPTH, COL_WHITE_SELDEPTH, COL_BLACK_SELDEPTH,
             COL_ECO, COL_OPENING, COL_COMMENT,
             COL_WHITE_CAPTURE, COL_BLACK_CAPTURE, COL_WHITE_MATERIAL, COL_BLACK_MATERIAL,
-            COL_FEN_WHITE, COL_FEN_BLACK
+            COL_FEN_WHITE, COL_FEN_BLACK,
+            COL_GAP_WHITE_2, COL_GAP_WHITE_3, COL_GAP_BLACK_2, COL_GAP_BLACK_3
         ]
     
     def get_column_names(self) -> List[str]:
@@ -270,7 +283,11 @@ class ColumnProfileModel(QObject):
             COL_WHITE_MATERIAL: "White Material",
             COL_BLACK_MATERIAL: "Black Material",
             COL_FEN_WHITE: "FEN White",
-            COL_FEN_BLACK: "FEN Black"
+            COL_FEN_BLACK: "FEN Black",
+            COL_GAP_WHITE_2: "Gap White 2",
+            COL_GAP_WHITE_3: "Gap White 3",
+            COL_GAP_BLACK_2: "Gap Black 2",
+            COL_GAP_BLACK_3: "Gap Black 3"
         }
         return display_names.get(column_name, column_name)
     
@@ -326,6 +343,10 @@ class ColumnProfileModel(QObject):
             COL_BLACK_MATERIAL: 100,
             COL_FEN_WHITE: 200,
             COL_FEN_BLACK: 200,
+            COL_GAP_WHITE_2: 90,
+            COL_GAP_WHITE_3: 90,
+            COL_GAP_BLACK_2: 90,
+            COL_GAP_BLACK_3: 90,
         }
         
         # Load profiles from settings
@@ -335,6 +356,9 @@ class ColumnProfileModel(QObject):
             column_order = profile_data.get("column_order", None)
             if column_order is not None:
                 column_order = column_order.copy()  # Copy list to avoid shared reference
+                for col_name in self._column_names:
+                    if col_name not in column_order:
+                        column_order.append(col_name)
             
             # Ensure all profiles have all columns with proper defaults (migration for new columns)
             for col_name in self._column_names:

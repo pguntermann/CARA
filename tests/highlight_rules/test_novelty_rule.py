@@ -34,6 +34,34 @@ class TestNoveltyRule(unittest.TestCase):
         self.assertTrue(matching, "Expected novelty on 7. a3")
         self.assertIn("novelty", matching[0].description.lower())
 
+    def test_near_top_uses_cpl_versus_second_best(self):
+        moves = _seven_moves_then(
+            "a3",
+            cpl="8",
+            cpl_2="12",
+            is_top3=False,
+        )
+        highlights = evaluate_rule(NoveltyRule({}), moves, move_number=7)
+        matching = find_highlights(
+            highlights, move_number=7, rule_type="novelty", side="white"
+        )
+        self.assertTrue(matching)
+        self.assertIn("close to engine recommendations", matching[0].description.lower())
+
+    def test_bad_move_is_not_close_when_cpl_2_is_large(self):
+        moves = _seven_moves_then(
+            "a3",
+            cpl="10",
+            cpl_2="70",
+            is_top3=False,
+        )
+        highlights = evaluate_rule(NoveltyRule({}), moves, move_number=7)
+        matching = find_highlights(
+            highlights, move_number=7, rule_type="novelty", side="white"
+        )
+        self.assertTrue(matching)
+        self.assertNotIn("close to engine recommendations", matching[0].description.lower())
+
     def test_should_not_match_when_move_is_in_engine_top3(self):
         moves = _seven_moves_then(
             "a3",

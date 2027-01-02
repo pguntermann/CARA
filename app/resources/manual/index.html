@@ -3503,19 +3503,35 @@
                             </tr>
                             <tr>
                                 <td class="column-name-cell">CPL White 2</td>
-                                <td>CPL for white's move vs. PV2 (second-best engine move)</td>
+                                <td>How much worse white's played move was than the second-best engine move (PV2). The value is 0 when the played move is at least as good as PV2, including when the best move was played.</td>
                             </tr>
                             <tr>
                                 <td class="column-name-cell">CPL White 3</td>
-                                <td>CPL for white's move vs. PV3 (third-best engine move)</td>
+                                <td>How much worse white's played move was than the third-best engine move (PV3). The value is 0 when the played move is at least as good as PV3.</td>
                             </tr>
                             <tr>
                                 <td class="column-name-cell">CPL Black 2</td>
-                                <td>CPL for black's move vs. PV2 (second-best engine move)</td>
+                                <td>How much worse black's played move was than the second-best engine move (PV2). The value is 0 when the played move is at least as good as PV2, including when the best move was played.</td>
                             </tr>
                             <tr>
                                 <td class="column-name-cell">CPL Black 3</td>
-                                <td>CPL for black's move vs. PV3 (third-best engine move)</td>
+                                <td>How much worse black's played move was than the third-best engine move (PV3). The value is 0 when the played move is at least as good as PV3.</td>
+                            </tr>
+                            <tr>
+                                <td class="column-name-cell">Gap White 2</td>
+                                <td>How far white's second-best move (PV2) is behind the best move. Mate-scale gaps are shown as <code>M</code>. Empty if PV2 was not available.</td>
+                            </tr>
+                            <tr>
+                                <td class="column-name-cell">Gap White 3</td>
+                                <td>How far white's third-best move (PV3) is behind the best move. Mate-scale gaps are shown as <code>M</code>. Empty if PV3 was not available.</td>
+                            </tr>
+                            <tr>
+                                <td class="column-name-cell">Gap Black 2</td>
+                                <td>How far black's second-best move (PV2) is behind the best move. Mate-scale gaps are shown as <code>-M</code>. Empty if PV2 was not available.</td>
+                            </tr>
+                            <tr>
+                                <td class="column-name-cell">Gap Black 3</td>
+                                <td>How far black's third-best move (PV3) is behind the best move. Mate-scale gaps are shown as <code>-M</code>. Empty if PV3 was not available.</td>
                             </tr>
                             <tr class="column-category-row">
                                 <td colspan="2" class="column-category-cell">Best Moves Columns</td>

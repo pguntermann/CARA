@@ -570,24 +570,21 @@ class BulkAnalysisService(QObject):
                         classification_thresholds, material_sacrifice=0
                     )
                 
-                # Calculate PV CPL
+                # Calculate PV CPL and gaps. A line exists when the engine reported a move;
+                # a score of exactly 0.00 is a real evaluation, not a missing line.
                 cpl_2_str = ""
                 cpl_3_str = ""
+                gap_2_str = ""
+                gap_3_str = ""
                 if not is_book_move:
-                    if is_white_move:
-                        if pv2_score != 0.0:
-                            cpl_2 = MoveAnalysisService.calculate_pv_cpl(pv2_score, eval_after, is_white_move)
-                            cpl_2_str = MoveAnalysisService.format_cpl(cpl_2)
-                        if pv3_score != 0.0:
-                            cpl_3 = MoveAnalysisService.calculate_pv_cpl(pv3_score, eval_after, is_white_move)
-                            cpl_3_str = MoveAnalysisService.format_cpl(cpl_3)
-                    else:
-                        if pv2_score_black != 0.0:
-                            cpl_2 = MoveAnalysisService.calculate_pv_cpl(pv2_score_black, eval_after, is_white_move)
-                            cpl_2_str = MoveAnalysisService.format_cpl(cpl_2)
-                        if pv3_score_black != 0.0:
-                            cpl_3 = MoveAnalysisService.calculate_pv_cpl(pv3_score_black, eval_after, is_white_move)
-                            cpl_3_str = MoveAnalysisService.format_cpl(cpl_3)
+                    pv2_ref = pv2_score if is_white_move else pv2_score_black
+                    pv3_ref = pv3_score if is_white_move else pv3_score_black
+                    cpl_2_str, gap_2_str = MoveAnalysisService.format_pv_alternative(
+                        pv2_move_san, pv2_ref, best_move_eval, eval_after, is_white_move
+                    )
+                    cpl_3_str, gap_3_str = MoveAnalysisService.format_pv_alternative(
+                        pv3_move_san, pv3_ref, best_move_eval, eval_after, is_white_move
+                    )
                 
                 # Format evaluation and CPL
                 eval_str = MoveAnalysisService.format_evaluation(eval_after, is_mate, mate_moves, is_white_move)
@@ -667,6 +664,8 @@ class BulkAnalysisService(QObject):
                     move_data.cpl_white = cpl_str
                     move_data.cpl_white_2 = cpl_2_str
                     move_data.cpl_white_3 = cpl_3_str
+                    move_data.gap_white_2 = gap_2_str
+                    move_data.gap_white_3 = gap_3_str
                     move_data.assess_white = assess
                     if not is_book_move:
                         move_data.best_white = best_move_san
@@ -679,6 +678,8 @@ class BulkAnalysisService(QObject):
                         move_data.best_white = ""
                         move_data.best_white_2 = ""
                         move_data.best_white_3 = ""
+                        move_data.gap_white_2 = ""
+                        move_data.gap_white_3 = ""
                         move_data.white_depth = 0
                         move_data.white_seldepth = 0
                         move_data.white_is_top3 = False
@@ -702,6 +703,8 @@ class BulkAnalysisService(QObject):
                     move_data.cpl_black = cpl_str
                     move_data.cpl_black_2 = cpl_2_str
                     move_data.cpl_black_3 = cpl_3_str
+                    move_data.gap_black_2 = gap_2_str
+                    move_data.gap_black_3 = gap_3_str
                     move_data.assess_black = assess
                     if not is_book_move:
                         move_data.best_black = best_move_san
@@ -714,6 +717,8 @@ class BulkAnalysisService(QObject):
                         move_data.best_black = ""
                         move_data.best_black_2 = ""
                         move_data.best_black_3 = ""
+                        move_data.gap_black_2 = ""
+                        move_data.gap_black_3 = ""
                         move_data.black_depth = 0
                         move_data.black_seldepth = 0
                         move_data.black_is_top3 = False
