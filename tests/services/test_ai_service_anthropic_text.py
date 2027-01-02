@@ -114,5 +114,65 @@ class TestAnthropicMaxTokensEmptyReply(unittest.TestCase):
         self.assertIsNone(result.usage)
 
 
+class TestAnthropicPromptCache(unittest.TestCase):
+    @patch("app.services.ai_service.requests.post")
+    def test_request_caches_the_system_prompt_and_latest_turn(
+        self, mock_post: MagicMock
+    ) -> None:
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.content = b"{}"
+        mock_response.json.return_value = {
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": "Play e4."}],
+            "usage": {
+                "input_tokens": 20,
+                "cache_read_input_tokens": 1800,
+                "cache_creation_input_tokens": 40,
+                "output_tokens": 12,
+            },
+        }
+        mock_post.return_value = mock_response
+
+        service = AIService()
+        result = service._send_anthropic_message(
+            model="claude-sonnet-4-5",
+            api_key="test-key",
+            messages=[
+                {"role": "user", "content": "How is White doing?"},
+                {"role": "ai", "content": "White is slightly better."},
+                {"role": "user", "content": "What should White play?"},
+            ],
+            system_prompt="Game moves (PGN):\n1. e4 e5",
+        )
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.usage.cached_tokens, 1800)
+        self.assertEqual(result.usage.cache_write_tokens, 40)
+        payload = mock_post.call_args.kwargs["json"]
+        self.assertEqual(
+            payload["system"],
+            [{
+                "type": "text",
+                "text": "Game moves (PGN):\n1. e4 e5",
+                "cache_control": {"type": "ephemeral"},
+            }],
+        )
+        self.assertEqual(payload["messages"][0]["content"], "How is White doing?")
+        self.assertEqual(payload["messages"][1]["role"], "assistant")
+        self.assertEqual(
+            payload["messages"][2]["content"],
+            [{
+                "type": "text",
+                "text": "What should White play?",
+                "cache_control": {"type": "ephemeral"},
+            }],
+        )
+        self.assertEqual(
+            mock_post.call_args.kwargs["headers"]["anthropic-version"],
+            "2023-06-01",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

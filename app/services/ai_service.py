@@ -531,15 +531,17 @@ class AIService:
         }
         
         limit = token_limit if token_limit is not None else 2000
+        if anthropic_messages:
+            last_message = anthropic_messages[-1]
+            last_message["content"] = self._anthropic_cached_text_block(str(last_message["content"]))
         payload = {
             "model": model,
             "max_tokens": limit,
             "messages": anthropic_messages
         }
         
-        # Add system prompt if provided
         if system_prompt:
-            payload["system"] = system_prompt
+            payload["system"] = self._anthropic_cached_text_block(system_prompt)
         
         # Debug outbound: log request payload (hide API key)
         debug_payload = payload.copy()
@@ -636,6 +638,15 @@ class AIService:
             f" (thinking/reasoning may have used the full budget).{detail}"
             " Increase Max. output in AI Model Settings, or choose a different model."
         )
+
+    @staticmethod
+    def _anthropic_cached_text_block(text: str) -> List[Dict[str, Any]]:
+        """Return one Anthropic text block marked for prompt caching."""
+        return [{
+            "type": "text",
+            "text": text,
+            "cache_control": {"type": "ephemeral"},
+        }]
 
     @staticmethod
     def anthropic_message_text(data: Dict[str, Any]) -> str:
