@@ -1,11 +1,14 @@
 """Service for interacting with AI models (OpenAI and Anthropic)."""
 
 import json
+import time
 import requests
 import threading
+from dataclasses import replace
 from datetime import datetime
 from typing import Dict, Any, Optional, List, Tuple, Callable
 from enum import Enum
+from app.services.ai_token_usage import AIChatResult, read_usage
 from app.services.logging_service import LoggingService
 
 # Module-level debug callbacks (set from MainWindow)
@@ -158,7 +161,7 @@ class AIService:
         token_limit: Optional[int] = None,
         base_url_override: Optional[str] = None,
         timeout_seconds: int = 60
-    ) -> Tuple[bool, str]:
+    ) -> AIChatResult:
         """Send a message to an AI provider and get response.
         
         Args:
@@ -171,24 +174,28 @@ class AIService:
             timeout_seconds: Request timeout in seconds.
             
         Returns:
-            Tuple of (success: bool, response_text: str or error_message: str).
+            AIChatResult with success, reply or error text, usage, duration, model, and stop reason.
         """
+        started = time.perf_counter()
         try:
             if provider == AIProvider.OPENAI:
-                return self._send_openai_message(model, api_key, messages, system_prompt, token_limit, timeout_seconds=timeout_seconds)
+                result = self._send_openai_message(model, api_key, messages, system_prompt, token_limit, timeout_seconds=timeout_seconds)
             elif provider == AIProvider.ANTHROPIC:
-                return self._send_anthropic_message(
+                result = self._send_anthropic_message(
                     model, api_key, messages, system_prompt, token_limit, timeout_seconds=timeout_seconds
                 )
             elif provider == AIProvider.CUSTOM and base_url_override:
                 chat_url = base_url_override.rstrip("/") + "/chat/completions"
-                return self._send_openai_message(
+                result = self._send_openai_message(
                     model, api_key or "", messages, system_prompt, token_limit, chat_url=chat_url, timeout_seconds=timeout_seconds
                 )
             else:
-                return False, f"Unknown or misconfigured provider: {provider}"
+                result = AIChatResult(False, f"Unknown or misconfigured provider: {provider}")
         except Exception as e:
-            return False, str(e)
+            result = AIChatResult(False, str(e))
+        if result.model is None and model:
+            result = replace(result, model=model)
+        return replace(result, duration_seconds=time.perf_counter() - started)
     
     def _send_openai_message(
         self,
@@ -199,7 +206,7 @@ class AIService:
         token_limit: Optional[int] = None,
         chat_url: Optional[str] = None,
         timeout_seconds: int = 60
-    ) -> Tuple[bool, str]:
+    ) -> AIChatResult:
         """Send message to OpenAI API or OpenAI-compatible endpoint.
         
         Args:
@@ -211,7 +218,7 @@ class AIService:
             timeout_seconds: Request timeout in seconds.
             
         Returns:
-            Tuple of (success: bool, response_text: str or error_message: str).
+            AIChatResult with success, reply or error text, and usage when reported.
         """
         url = chat_url if chat_url is not None else self.OPENAI_CHAT_URL
         # Prepare messages for OpenAI
@@ -366,7 +373,7 @@ class AIService:
                 
                 # If retry also failed, return the error
                 if response.status_code != 200:
-                    return False, self._extract_error_message(response, response.status_code)
+                    return AIChatResult(False, self._extract_error_message(response, response.status_code))
                 # Otherwise, continue processing the successful retry response below (fall through to normal processing)
             
             # Handle temperature error - retry without temperature parameter
@@ -417,39 +424,40 @@ class AIService:
                 
                 # If retry also failed, return the error
                 if response.status_code != 200:
-                    return False, self._extract_error_message(response, response.status_code)
+                    return AIChatResult(False, self._extract_error_message(response, response.status_code))
                 # Otherwise, continue processing the successful retry response below (fall through to normal processing)
             
             # Provide helpful error messages for other common issues
             elif "not supported in the v1/chat/completions" in error_message or "not in v1/chat/completions" in error_message:
                 if "o3-" in model:
-                    return False, (
+                    return AIChatResult(False, (
                         f"Model {model} requires the v1/responses endpoint, which is not currently supported. "
                         "Please select a different model (e.g., gpt-4, gpt-3.5-turbo, or o1 models)."
-                    )
+                    ))
                 else:
-                    return False, (
+                    return AIChatResult(False, (
                         f"Model {model} is not compatible with the chat completions endpoint. "
                         "This model may require a different API endpoint. Please select a different model."
-                    )
+                    ))
             else:
                 # Other errors - return the error message
-                return False, error_message
+                return AIChatResult(False, error_message)
         
         try:
             data = response.json()
             if not isinstance(data, dict):
-                return False, (
+                return AIChatResult(False, (
                     f"Unexpected API response format (expected JSON object, got {type(data).__name__}). "
                     "The server may have returned an error or non-standard response."
-                )
+                ))
 
+            usage = read_usage("chat", data.get("usage"))
             # Extract content from response
             # Structure: {"choices": [{"message": {"content": "..."}}]}
             choices = data.get("choices", [])
             if not choices:
                 # Log the full response for debugging
-                return False, f"Empty choices in API response: {data}"
+                return self._chat_result(False, f"Empty choices in API response: {data}", usage, data, model)
             
             choice = choices[0]
             message = choice.get("message", {})
@@ -458,22 +466,27 @@ class AIService:
             
             # Truncated / thinking-only empty reply (OpenAI and local OpenAI-compatible APIs)
             if finish_reason == "length" and not content:
-                usage = data.get("usage", {})
-                completion_tokens = usage.get("completion_tokens")
-                completion_details = usage.get("completion_tokens_details", {}) or {}
-                reasoning_tokens = completion_details.get("reasoning_tokens")
-                return False, self.output_token_limit_message(
+                completion_tokens = usage.output_tokens if usage is not None else None
+                reasoning_tokens = usage.reasoning_tokens if usage is not None else None
+                return self._chat_result(False, self.output_token_limit_message(
                     output_tokens=completion_tokens,
                     reasoning_tokens=reasoning_tokens,
-                )
+                ), usage, data, model, finish_reason)
             
             if not content:
                 # Log the full response for debugging
-                return False, f"Empty content in API response. Finish reason: {finish_reason}. Full response: {data}"
+                return self._chat_result(
+                    False,
+                    f"Empty content in API response. Finish reason: {finish_reason}. Full response: {data}",
+                    usage,
+                    data,
+                    model,
+                    finish_reason,
+                )
             
-            return True, content
+            return self._chat_result(True, content, usage, data, model, finish_reason)
         except Exception as e:
-            return False, f"Error parsing API response: {str(e)}"
+            return AIChatResult(False, f"Error parsing API response: {str(e)}")
     
     def _send_anthropic_message(
         self,
@@ -483,7 +496,7 @@ class AIService:
         system_prompt: Optional[str] = None,
         token_limit: Optional[int] = None,
         timeout_seconds: int = 60
-    ) -> Tuple[bool, str]:
+    ) -> AIChatResult:
         """Send message to Anthropic API.
         
         Args:
@@ -495,7 +508,7 @@ class AIService:
             timeout_seconds: Request timeout in seconds.
             
         Returns:
-            Tuple of (success: bool, response_text: str or error_message: str).
+            AIChatResult with success, reply or error text, and usage when reported.
         """
         # Prepare messages for Anthropic
         anthropic_messages = []
@@ -564,21 +577,46 @@ class AIService:
         if response.status_code != 200:
             error_data = response.json() if response.content else {}
             error_message = error_data.get("error", {}).get("message", f"API error: {response.status_code}")
-            return False, error_message
+            return AIChatResult(False, error_message)
         
         data = response.json()
         content = self.anthropic_message_text(data)
+        usage = read_usage("anthropic", data.get("usage"))
+        stop_reason = data.get("stop_reason", "")
         
         if not content:
-            stop_reason = data.get("stop_reason", "")
             if stop_reason == "max_tokens":
-                usage = data.get("usage", {}) or {}
-                return False, self.output_token_limit_message(
-                    output_tokens=usage.get("output_tokens"),
-                )
-            return False, "Empty response from API"
+                output_tokens = usage.output_tokens if usage is not None else None
+                return self._chat_result(False, self.output_token_limit_message(
+                    output_tokens=output_tokens,
+                ), usage, data, model, stop_reason)
+            return self._chat_result(False, "Empty response from API", usage, data, model, stop_reason)
         
-        return True, content
+        return self._chat_result(True, content, usage, data, model, stop_reason)
+
+    @staticmethod
+    def _chat_result(
+        success: bool,
+        text: str,
+        usage,
+        data: Optional[Dict[str, Any]],
+        requested_model: str,
+        stop_reason: Optional[str] = None,
+    ) -> AIChatResult:
+        """Attach the response model and stop reason to one provider result."""
+        response_model = None
+        if isinstance(data, dict):
+            raw_model = data.get("model")
+            if isinstance(raw_model, str) and raw_model.strip():
+                response_model = raw_model.strip()
+        reason = str(stop_reason).strip() if stop_reason else None
+        return AIChatResult(
+            success,
+            text,
+            usage,
+            model=response_model or requested_model,
+            stop_reason=reason or None,
+        )
 
     @staticmethod
     def output_token_limit_message(
@@ -596,7 +634,7 @@ class AIService:
         return (
             "The model reached its output token limit before producing a reply"
             f" (thinking/reasoning may have used the full budget).{detail}"
-            " Increase the max tokens setting, or choose a different model."
+            " Increase Max. output in AI Model Settings, or choose a different model."
         )
 
     @staticmethod

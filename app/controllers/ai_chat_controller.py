@@ -1,5 +1,6 @@
 """AI Chat controller for managing AI conversation and position analysis."""
 
+from dataclasses import dataclass
 from typing import Dict, Any, Optional, List, Tuple
 from PyQt6.QtCore import QObject, pyqtSignal, QThread
 import chess
@@ -8,16 +9,26 @@ import io
 
 from app.services.ai_chat_prompt_service import AIChatPromptService
 from app.services.ai_service import AIService, AIProvider
+from app.services.ai_token_usage import AIChatResult, ReplyStats
 from app.services.analysis_data_storage_service import AnalysisDataStorageService
 from app.services.user_settings_service import UserSettingsService
 from app.services.pgn_formatter_service import PgnFormatterService
 from app.services.logging_service import LoggingService
 
 
+@dataclass
+class ChatDisplayEntry:
+    """One visible chat row, including usage for a reply or error when reported."""
+
+    role: str
+    content: str
+    stats: Optional[ReplyStats] = None
+
+
 class AIRequestThread(QThread):
     """Thread for making AI API calls without blocking UI."""
     
-    response_received = pyqtSignal(bool, str)  # success, message
+    response_received = pyqtSignal(object)  # AIChatResult
     
     def __init__(self, provider: str, model: str, api_key: str,
                  messages: List[Dict[str, str]], system_prompt: Optional[str] = None,
@@ -51,7 +62,7 @@ class AIRequestThread(QThread):
     def run(self) -> None:
         """Execute the AI request in the background thread."""
         ai_service = AIService(self.config)
-        success, response = ai_service.send_message(
+        result = ai_service.send_message(
             self.provider,
             self.model,
             self.api_key,
@@ -61,7 +72,7 @@ class AIRequestThread(QThread):
             base_url_override=self.base_url_override,
             timeout_seconds=self.timeout_seconds
         )
-        self.response_received.emit(success, response)
+        self.response_received.emit(result)
 
 
 class AIChatController(QObject):
@@ -73,6 +84,8 @@ class AIChatController(QObject):
     
     # Signals
     message_added = pyqtSignal(str, str)  # role, content
+    reply_usage_added = pyqtSignal(object)  # ReplyStats for the latest reply or failed reply
+    chat_usage_changed = pyqtSignal(object)  # ReplyStats total, or None when empty
     conversation_cleared = pyqtSignal()
     error_occurred = pyqtSignal(str)  # error message
     request_started = pyqtSignal()  # Emitted when request starts
@@ -104,10 +117,13 @@ class AIChatController(QObject):
         self._selected_model: Optional[str] = None  # Format: "OpenAI: gpt-4" or "Anthropic: claude-3-5-sonnet"
         self._stored_pgn: Optional[str] = None  # Store PGN for inclusion in all subsequent system prompts
         tokens_config = config.get('ui', {}).get('panels', {}).get('detail', {}).get('ai_chat', {}).get('tokens', {})
-        self._token_min = tokens_config.get('minimum', 256)
-        self._token_max = tokens_config.get('maximum', 16000)
-        self._token_limit = tokens_config.get('default', 2000)
-        self._token_limit: int = self.config.get('ai', {}).get('model_filters', {}).get('openai', {}).get('default_token_limit', 2000)
+        self._token_min = int(tokens_config.get('minimum', 256))
+        self._token_max = int(tokens_config.get('maximum', 16000))
+        self._token_default = int(tokens_config.get('default', 2000))
+        self._token_limit = self.get_max_output_tokens()
+        self._chat_stats: Optional[ReplyStats] = None
+        self._last_reply_stats: Optional[ReplyStats] = None
+        self._display_entries: List[ChatDisplayEntry] = []
         
         # Connect to game model for position tracking
         if self.game_controller:
@@ -148,7 +164,26 @@ class AIChatController(QObject):
         self._conversation = []
         self._stored_pgn = None  # Clear stored PGN
         self._last_conversation_ply = None
+        self._chat_stats = None
+        self._last_reply_stats = None
+        self._display_entries = []
         self.conversation_cleared.emit()
+        self.chat_usage_changed.emit(None)
+
+    def get_display_entries(self) -> Tuple[ChatDisplayEntry, ...]:
+        """Return the visible transcript so a rebuilt view can restore it."""
+        return tuple(self._display_entries)
+
+    def get_chat_stats(self) -> Optional[ReplyStats]:
+        """Return the current chat usage total, if any replies have been counted."""
+        return self._chat_stats
+
+    def get_selected_model(self) -> Optional[str]:
+        """Return the model currently chosen in the chat view."""
+        return self._selected_model
+
+    def _record_display(self, role: str, content: str) -> None:
+        self._display_entries.append(ChatDisplayEntry(role, content))
     
     def _get_position_info(self) -> Tuple[str, str, int]:
         """Get current position information.
@@ -288,7 +323,18 @@ class AIChatController(QObject):
             model_string: Model string in format "Provider: model" (e.g., "OpenAI: gpt-4").
         """
         self._selected_model = model_string
-    
+
+    def get_max_output_tokens(self) -> int:
+        """Return the saved max output token budget, clamped to the configured range."""
+        saved = self.user_settings_service.get_settings().get("ai_summary", {}).get(
+            "max_output_tokens", self._token_default
+        )
+        try:
+            value = int(saved)
+        except (TypeError, ValueError):
+            value = self._token_default
+        return max(self._token_min, min(self._token_max, value))
+
     def set_token_limit(self, token_limit: int) -> None:
         """Set the max completion token budget for upcoming requests."""
         clamped = max(self._token_min, min(self._token_max, token_limit))
@@ -425,13 +471,13 @@ class AIChatController(QObject):
         # Get model configuration
         provider, model, api_key, base_url_override = self._get_model_config()
         if not provider or not model:
-            self.error_occurred.emit("Please configure an AI model in AI Model Settings.")
+            self._emit_error("Please configure an AI model in AI Model Settings.")
             return False
         if provider != AIProvider.CUSTOM and not api_key:
-            self.error_occurred.emit("Please configure an AI model in AI Model Settings.")
+            self._emit_error("Please configure an AI model in AI Model Settings.")
             return False
         if provider == AIProvider.CUSTOM and not base_url_override:
-            self.error_occurred.emit("Please configure a custom endpoint base URL in AI Model Settings.")
+            self._emit_error("Please configure a custom endpoint base URL in AI Model Settings.")
             return False
         
         # Get position info first (before adding message)
@@ -455,10 +501,12 @@ class AIChatController(QObject):
         if self._last_conversation_ply is None or self._last_conversation_ply != ply_index:
             separator_label = self._move_label_cache.get(ply_index)
             if separator_label:
+                self._record_display("separator", separator_label)
                 self.message_added.emit("separator", separator_label)
         
         # Add user message to conversation
         self._conversation.append({"role": "user", "content": user_message_with_context})
+        self._record_display("user", user_message)
         self.message_added.emit("user", user_message)  # Emit original message without context for display
         self._last_conversation_ply = ply_index
         
@@ -470,7 +518,7 @@ class AIChatController(QObject):
         logging_service = LoggingService.get_instance()
         message_length = len(user_message)
         conversation_length = len(self._conversation)
-        logging_service.info(f"AI request sent: provider={provider}, model={model}, message_length={message_length}, conversation_length={conversation_length}, token_limit={self._token_limit}")
+        logging_service.info(f"AI request sent: provider={provider}, model={model}, message_length={message_length}, conversation_length={conversation_length}, token_limit={self.get_max_output_tokens()}")
         
         # Emit request started signal
         self.request_started.emit()
@@ -485,7 +533,7 @@ class AIChatController(QObject):
             api_key or "",
             self._conversation,
             system_prompt,
-            token_limit=self._token_limit,
+            token_limit=self.get_max_output_tokens(),
             config=self.config,
             base_url_override=base_url_override,
             timeout_seconds=timeout_seconds
@@ -496,23 +544,38 @@ class AIChatController(QObject):
         
         return True
     
-    def _on_ai_response(self, success: bool, response: str) -> None:
+    def _on_ai_response(self, result: AIChatResult) -> None:
         """Handle AI response.
         
         Args:
-            success: True if request succeeded.
-            response: Response text or error message.
+            result: Provider reply, including usage when the server reported it.
         """
-        # Log AI response received
         logging_service = LoggingService.get_instance()
-        if success:
-            response_length = len(response) if response else 0
+        if result.success:
+            response_length = len(result.text) if result.text else 0
             logging_service.info(f"AI response received: success=True, response_length={response_length}")
-            self._conversation.append({"role": "ai", "content": response})
-            self.message_added.emit("ai", response)
+            self._conversation.append({"role": "ai", "content": result.text})
+            self._record_display("ai", result.text)
+            self.message_added.emit("ai", result.text)
         else:
-            logging_service.warning(f"AI response received: success=False, error={response}")
-            self.error_occurred.emit(response)
+            logging_service.warning(f"AI response received: success=False, error={result.text}")
+            self._emit_error(result.text)
+        self._record_reply_stats(result.reply_stats())
+
+    def _emit_error(self, message: str) -> None:
+        self._record_display("error", message)
+        self.error_occurred.emit(message)
+
+    def _record_reply_stats(self, stats: ReplyStats) -> None:
+        """Add reported usage and timing to the current chat total."""
+        self._last_reply_stats = stats
+        if self._display_entries and self._display_entries[-1].role in ("ai", "error"):
+            self._display_entries[-1].stats = stats
+        if not stats.has_caption() and not stats.model and not stats.stop_reason:
+            return
+        self._chat_stats = stats if self._chat_stats is None else self._chat_stats.plus(stats)
+        self.reply_usage_added.emit(stats)
+        self.chat_usage_changed.emit(self._chat_stats)
     
     def _on_request_finished(self) -> None:
         """Handle request thread completion."""

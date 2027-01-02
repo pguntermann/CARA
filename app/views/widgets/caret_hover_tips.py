@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Callable, Dict, Optional, Union
 
-from PyQt6.QtCore import QEvent, QObject, QRect, QTimer, Qt
+from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QTimer, Qt
+from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import QWidget
 
 from app.views.widgets.hover_detail_popup import HoverDetailPopup, HoverDetailTip
@@ -87,14 +88,23 @@ class CaretHoverTips(QObject):
         tip = source() if callable(source) else source
         if not tip.title and not tip.body:
             return
-        top_left = widget.mapToGlobal(widget.rect().topLeft())
         self._popup.present_at(
-            QRect(top_left, widget.size()),
+            self._anchor_rect(widget),
             tip,
             owner=widget,
             wrap_width=self._wrap_width,
         )
         widget.setAccessibleDescription(self._description(tip))
+
+    def _anchor_rect(self, widget: QWidget) -> QRect:
+        """Aim the caret at the pointer when it is over ``widget``."""
+        local = widget.mapFromGlobal(QCursor.pos())
+        if not widget.rect().contains(local):
+            local = widget.rect().center()
+        top_left = widget.mapToGlobal(widget.rect().topLeft())
+        pointer_x = widget.mapToGlobal(local).x()
+        bottom = top_left.y() + max(0, widget.height() - 1)
+        return QRect(QPoint(pointer_x, top_left.y()), QPoint(pointer_x, bottom))
 
     def _description(self, tip: HoverDetailTip) -> str:
         parts = []

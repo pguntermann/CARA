@@ -561,6 +561,41 @@
             "maximum": 16000,
             "default": 2000,
             "step": 100
+          },
+          "usage": {
+            "reply_title": "Reply details",
+            "chat_title": "This chat",
+            "chat_prefix": "This chat:",
+            "input_label": "Input",
+            "cached_label": "Cached",
+            "cache_write_label": "Cache writes",
+            "cache_share_label": "Cache share",
+            "output_label": "Output",
+            "reasoning_label": "Reasoning",
+            "duration_label": "Duration",
+            "speed_label": "Output speed",
+            "stop_reason_label": "Stop reason",
+            "model_label": "Model",
+            "replies_label": "Replies",
+            "max_output_label": "Max. output",
+            "duration_decimals": 1,
+            "speed_decimals": 1,
+            "cache_share_decimals": 0,
+            "duration_format": "{value} s",
+            "speed_format": "{value} tok/s",
+            "cache_share_format": "{value}%",
+            "reply_singular": "reply",
+            "reply_plural": "replies",
+            "stop_reasons": {
+              "stop": "Finished",
+              "end_turn": "Finished",
+              "length": "Max. output reached",
+              "max_tokens": "Max. output reached",
+              "content_filter": "Filtered",
+              "tool_calls": "Tool call",
+              "tool_use": "Tool call",
+              "stop_sequence": "Stop sequence"
+            }
           }
         },
         "notes": {
@@ -879,6 +914,33 @@
         "custom_endpoint_disclaimer": {
           "title": "Custom Endpoint Disclaimer",
           "message": "<b>Experimental feature:</b> Custom endpoint support is an experimental implementation. Responses from locally run models may not match the quality of top-tier cloud models (e.g. OpenAI GPT-4, Anthropic Claude).<br><br>Local models may be less accurate, less consistent, or occasionally produce incorrect or irrelevant answers. Use at your own discretion."
+        },
+        "tooltips": {
+          "wrap_width": 320,
+          "help_title": "User manual",
+          "help_body": "Open the user manual at the AI model settings section.",
+          "openai_api_key_title": "OpenAI API Key",
+          "openai_api_key_body": "Your OpenAI API key. CARA stores it in the user settings file and uses it to list models and send chat requests.",
+          "openai_model_title": "OpenAI Default Model",
+          "openai_model_body": "The OpenAI model used for AI chat. Refresh Models fills this list from your OpenAI account.",
+          "anthropic_api_key_title": "Anthropic API Key",
+          "anthropic_api_key_body": "Your Anthropic API key. CARA stores it in the user settings file and uses it to list models and send chat requests.",
+          "anthropic_model_title": "Anthropic Default Model",
+          "anthropic_model_body": "The Anthropic model used for AI chat. Refresh Models fills this list from your Anthropic account.",
+          "custom_enabled_title": "Enable custom endpoint",
+          "custom_enabled_body": "Use a local or other OpenAI-compatible server for AI chat. Only one provider is active at a time.",
+          "custom_base_url_title": "Base URL",
+          "custom_base_url_body": "The address of the custom server, usually ending in /v1. The default is {default_url}.",
+          "custom_api_key_title": "Custom API Key",
+          "custom_api_key_body": "Optional key for the custom server. Leave this empty for local servers that do not require a key.",
+          "custom_model_title": "Custom Default Model",
+          "custom_model_body": "The model name on the custom server. Refresh Models asks that server for its current list.",
+          "timeout_title": "Request timeout",
+          "timeout_body": "How many seconds CARA waits for a model reply before giving up. Enter a value from {minimum} to {maximum}.",
+          "max_output_title": "Max. output",
+          "max_output_body": "The maximum number of tokens the model may generate for one reply. Enter a value from {minimum} to {maximum}. The default is {default}.",
+          "refresh_title": "Refresh Models",
+          "refresh_body": "Ask each configured provider for its current model list. An enabled custom server is queried even when its API key is empty."
         }
       },
       "bulk_analysis_dialog": {

@@ -4019,45 +4019,22 @@
               "$ref": "$_COLOR_BUTTON_BORDER"
             }
           },
-          "tokens": {
-            "spacing_before": 12,
-            "width": 92,
-            "height": 30,
-            "collapse_width_threshold": 520,
-            "collapse_animation_duration_ms": 200,
+          "model_combo": {
+            "minimum_width": 200
+          },
+          "usage": {
             "font_family": {
               "$ref": "$_FONT_FAMILY_PRIMARY"
             },
             "font_size": {
-              "$ref": "$_FONT_SIZE_BASE_MEDIUM"
+              "$ref": "$_FONT_SIZE_BASE_SMALL"
             },
             "text_color": {
-              "$ref": "$_COLOR_TEXT_SECONDARY"
+              "$ref": "$_COLOR_TEXT_6"
             },
-            "background_color": {
-              "$ref": "$_COLOR_BACKGROUND_3"
-            },
-            "border_color": {
-              "$ref": "$_COLOR_BUTTON_BORDER"
-            },
-            "border_width": 1,
-            "border_radius": 3,
-            "focus_border_color": {
-              "$ref": "$_COLOR_INPUT_FOCUS_BORDER"
-            },
-            "padding": [
-              3,
-              3
-            ]
-          },
-          "timeout": {
-            "spacing_before": 12,
-            "width": 56,
-            "height": 30,
-            "padding": [
-              3,
-              3
-            ]
+            "reply_margin": 5,
+            "chat_spacing_before": 12,
+            "wrap_width": 280
           }
         },
         "splitter": {
@@ -5061,6 +5038,7 @@
           "border_width": 1,
           "border_radius": 3,
           "padding": 3,
+          "spinbox_width": 96,
           "font_family": {
             "$ref": "$_FONT_FAMILY_MONO"
           },

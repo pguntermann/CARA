@@ -1195,7 +1195,8 @@
     "use_custom_models": false,
     "include_analysis_data_in_preprompt": true,
     "include_metadata_in_preprompt": true,
-    "request_timeout_seconds": 60
+    "request_timeout_seconds": 60,
+    "max_output_tokens": 2000
   },
   "ui": {
     "welcome_shown": false,

@@ -60,16 +60,32 @@ class UserSettingsService:
                 self._settings_filename = user_settings_config.get("filename", "user_settings.json")
                 self._template_filename = user_settings_config.get("template_filename", "user_settings.json.template")
                 self._recent_pgn_max = int(user_settings_config.get("recent_pgn_databases_max", 15))
+                tokens_config = (
+                    config.get("ui", {})
+                    .get("panels", {})
+                    .get("detail", {})
+                    .get("ai_chat", {})
+                    .get("tokens", {})
+                )
+                self._max_output_min = int(tokens_config.get("minimum", 256))
+                self._max_output_max = int(tokens_config.get("maximum", 16000))
+                self._max_output_default = int(tokens_config.get("default", 2000))
             else:
                 # Config file doesn't exist, use defaults
                 self._settings_filename = "user_settings.json"
                 self._template_filename = "user_settings.json.template"
                 self._recent_pgn_max = 15
+                self._max_output_min = 256
+                self._max_output_max = 16000
+                self._max_output_default = 2000
         except (json.JSONDecodeError, IOError, KeyError, TypeError, ValueError):
             # Config is corrupted or missing, use defaults
             self._settings_filename = "user_settings.json"
             self._template_filename = "user_settings.json.template"
             self._recent_pgn_max = 15
+            self._max_output_min = 256
+            self._max_output_max = 16000
+            self._max_output_default = 2000
     
     def _get_template_path(self) -> Path:
         """Get the path to the template file (always in app root).
@@ -1169,6 +1185,14 @@ class UserSettingsService:
         ai_summary_settings["use_openai_models"] = use_openai
         ai_summary_settings["use_anthropic_models"] = use_anthropic
         ai_summary_settings["use_custom_models"] = use_custom
+        try:
+            max_output = int(ai_summary_settings.get("max_output_tokens", self._max_output_default))
+        except (TypeError, ValueError):
+            max_output = self._max_output_default
+        ai_summary_settings["max_output_tokens"] = max(
+            self._max_output_min,
+            min(self._max_output_max, max_output),
+        )
     
     def update_profile_order(self, order: list) -> None:
         """Update profile order.

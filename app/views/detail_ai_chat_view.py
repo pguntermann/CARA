@@ -4,22 +4,29 @@ import html
 import re
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton,
-    QScrollArea, QFrame, QSizePolicy, QLabel, QComboBox, QSpinBox,
-    QGraphicsOpacityEffect, QMenu, QApplication
+    QScrollArea, QFrame, QSizePolicy, QLabel, QComboBox,
+    QMenu, QApplication
 )
-from PyQt6.QtCore import Qt, QTimer, QEvent, QPropertyAnimation, QEasingCurve, QParallelAnimationGroup
+from PyQt6.QtCore import Qt, QTimer, QEvent
 from PyQt6.QtGui import QPalette, QColor, QAction, QContextMenuEvent, QMouseEvent, QTextDocument
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Tuple
 
 from app.models.game_model import GameModel
 from app.controllers.ai_chat_controller import AIChatController
+from app.services.ai_token_usage import (
+    ReplyStats,
+    format_stop_reason,
+    format_usage_caption,
+)
 from app.utils.font_utils import resolve_font_family, scale_font_size
+from app.views.widgets.caret_hover_tips import CaretHoverTips
 from app.views.widgets.half_move_link import (
     board_is_flipped,
     build_half_move_link_tip,
     half_move_from_ply,
     resolve_linked_ply,
 )
+from app.views.widgets.hover_detail_popup import HoverDetailTip
 from app.views.widgets.move_link_hover import MoveLinkHover, label_move_link
 from app.views.widgets.move_link_popup import MoveLinkPopup, MoveLinkTip
 
@@ -110,6 +117,7 @@ class DetailAIChatView(QWidget):
         
         # Load config
         self._load_config()
+        self._usage_tips = CaretHoverTips(self.config, self, self.usage_wrap_width)
         
         # Setup UI
         self._setup_ui()
@@ -121,6 +129,7 @@ class DetailAIChatView(QWidget):
             self._is_board_flipped,
         )
         self.scroll_area.verticalScrollBar().valueChanged.connect(self._move_link_hover.hide)
+        self.scroll_area.verticalScrollBar().valueChanged.connect(self._usage_tips.hide)
         
         # Connect to game model if provided
         if game_model:
@@ -165,20 +174,41 @@ class DetailAIChatView(QWidget):
         self.button_width = button_config.get('width', 80)
         self.button_height = button_config.get('height', 30)
         
-        # Control configs
-        self.tokens_config = self.chat_config.get('tokens', {})
-        self.timeout_config = self.chat_config.get('timeout', {})
-        self.tokens_collapse_threshold = self.tokens_config.get('collapse_width_threshold', 520)
-        self.tokens_animation_duration = self.tokens_config.get('collapse_animation_duration_ms', 200)
-        
-        # Tokens visibility state
-        self._tokens_full_width = 0
-        self._tokens_visible = True
-        self._tokens_target_visible = True
-        self._tokens_visibility_pending = False
-        self.tokens_animation = None
-        self.tokens_width_animation = None
-        self.tokens_opacity_animation = None
+        usage_style = self.chat_config['usage']
+        self.usage_copy = {
+            'reply_title': usage_style['reply_title'],
+            'chat_title': usage_style['chat_title'],
+            'chat_prefix': usage_style['chat_prefix'],
+            'input_label': usage_style['input_label'],
+            'cached_label': usage_style['cached_label'],
+            'cache_write_label': usage_style['cache_write_label'],
+            'cache_share_label': usage_style['cache_share_label'],
+            'output_label': usage_style['output_label'],
+            'reasoning_label': usage_style['reasoning_label'],
+            'duration_label': usage_style['duration_label'],
+            'speed_label': usage_style['speed_label'],
+            'stop_reason_label': usage_style['stop_reason_label'],
+            'model_label': usage_style['model_label'],
+            'replies_label': usage_style['replies_label'],
+            'duration_format': usage_style['duration_format'],
+            'speed_format': usage_style['speed_format'],
+            'cache_share_format': usage_style['cache_share_format'],
+            'reply_singular': usage_style['reply_singular'],
+            'reply_plural': usage_style['reply_plural'],
+        }
+        self.usage_stop_reasons = dict(usage_style['stop_reasons'])
+        self.usage_duration_decimals = int(usage_style['duration_decimals'])
+        self.usage_speed_decimals = int(usage_style['speed_decimals'])
+        self.usage_cache_share_decimals = int(usage_style['cache_share_decimals'])
+        self.usage_font_family = resolve_font_family(usage_style['font_family'])
+        self.usage_font_size = scale_font_size(usage_style['font_size'])
+        self.usage_text_color = usage_style['text_color']
+        self.usage_reply_margin = int(usage_style['reply_margin'])
+        self.usage_chat_spacing_before = int(usage_style['chat_spacing_before'])
+        self.usage_wrap_width = int(usage_style['wrap_width'])
+        self._last_reply_row: Optional[QWidget] = None
+        self._last_reply_align = Qt.AlignmentFlag.AlignLeft
+        self._chat_stats: Optional[ReplyStats] = None
         
         # Typing indicator state
         message_config = self.chat_config.get('messages', {})
@@ -237,71 +267,23 @@ class DetailAIChatView(QWidget):
         
         self.model_combo = QComboBox()
         self.model_combo.setEditable(False)
-        tokens_config = self.tokens_config
-        control_height = tokens_config.get('height', self.button_height)
-        combo_min_width = 200  # View-specific minimum width
-        self.model_combo.setFixedHeight(control_height)
-        self.model_combo.setMinimumWidth(combo_min_width)
+        self.model_combo.setFixedHeight(self.button_height)
+        self.model_combo.setMinimumWidth(int(self.chat_config['model_combo']['minimum_width']))
         self.model_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.model_layout.addWidget(self.model_combo, 1)  # Stretch so combo uses available width
-        # Timeout (spacer + control; both hide with reactive layout)
-        self._timeout_spacer_width = self.timeout_config.get('spacing_before', 12)
-        self.timeout_spacer = QWidget()
-        self.timeout_spacer.setFixedWidth(self._timeout_spacer_width)
-        self.timeout_spacer.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.model_layout.addWidget(self.timeout_spacer)
-        self.timeout_container = QWidget()
-        timeout_layout = QHBoxLayout(self.timeout_container)
-        timeout_layout.setContentsMargins(0, 0, 0, 0)
-        timeout_layout.setSpacing(6)
-        self.timeout_label = QLabel("Timeout (s):")
-        timeout_layout.addWidget(self.timeout_label)
-        self.timeout_spin = QSpinBox()
-        self.timeout_spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.timeout_spin.setRange(10, 600)
-        self.timeout_spin.setValue(60)
-        self.timeout_spin.setFixedWidth(self.timeout_config.get('width', 56))
-        self.timeout_spin.setFixedHeight(control_height)
-        timeout_layout.addWidget(self.timeout_spin)
-        self.model_layout.addWidget(self.timeout_container)
-        # Tokens (spacer + control; both hide with reactive layout)
-        self._tokens_spacer_width = self.tokens_config.get('spacing_before', 12)
-        self.tokens_spacer = QWidget()
-        self.tokens_spacer.setFixedWidth(self._tokens_spacer_width)
-        self.tokens_spacer.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        self.model_layout.addWidget(self.tokens_spacer)
-        
-        # Token limit spinbox
-        self.tokens_container = QWidget()
-        tokens_layout = QHBoxLayout(self.tokens_container)
-        tokens_layout.setContentsMargins(0, 0, 0, 0)
-        tokens_layout.setSpacing(6)
-        self.tokens_label = QLabel("Tokens:")
-        tokens_layout.addWidget(self.tokens_label)
-        
-        self.tokens_spin = QSpinBox()
-        self.tokens_spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-        self.tokens_spin.setRange(
-            tokens_config.get('minimum', 256),
-            tokens_config.get('maximum', 16000)
-        )
-        self.tokens_spin.setSingleStep(tokens_config.get('step', 100))
-        self.tokens_spin.setValue(tokens_config.get('default', 2000))
-        self.tokens_spin.setFixedWidth(tokens_config.get('width', 120))
-        self.tokens_spin.setFixedHeight(control_height)
-        tokens_layout.addWidget(self.tokens_spin)
-        self.tokens_container.setMaximumWidth(self.tokens_spin.width())
-        self.tokens_opacity_effect = QGraphicsOpacityEffect(self.tokens_container)
-        self.tokens_opacity_effect.setOpacity(1.0)
-        self.tokens_container.setGraphicsEffect(self.tokens_opacity_effect)
-        self.model_layout.addWidget(self.tokens_container)
+        self.chat_usage_host = QWidget()
+        chat_usage_layout = QHBoxLayout(self.chat_usage_host)
+        chat_usage_layout.setContentsMargins(self.usage_chat_spacing_before, 0, 0, 0)
+        chat_usage_layout.setSpacing(0)
+        self.chat_usage_label = QLabel()
+        self.chat_usage_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.chat_usage_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        chat_usage_layout.addWidget(self.chat_usage_label)
+        self.chat_usage_host.hide()
+        self.model_layout.addWidget(self.chat_usage_host)
+        self._usage_tips.attach(self.chat_usage_label, self._chat_usage_tip)
         
         input_layout.addWidget(self.model_row_frame)
-        
-        self._setup_tokens_animation()
-        self.model_row_frame.installEventFilter(self)
-        QTimer.singleShot(0, self._capture_tokens_full_width)
-        QTimer.singleShot(0, self._update_tokens_visibility)
         
         # Input row
         input_row_layout = QHBoxLayout()
@@ -458,78 +440,6 @@ class DetailAIChatView(QWidget):
             editable=False
         )
         
-        tokens_config = self.tokens_config
-        token_bg = tokens_config.get('background_color', self.input_bg_color)
-        token_text = tokens_config.get('text_color', self.text_color)
-        token_border = tokens_config.get('border_color', self.input_border_color)
-        token_border_width = tokens_config.get('border_width', self.input_border_width)
-        token_border_radius = tokens_config.get('border_radius', self.input_border_radius)
-        token_focus = tokens_config.get('focus_border_color', self.input_focus_border_color)
-        token_padding = tokens_config.get('padding', [6, 8])
-        token_font_family = tokens_config.get('font_family', self.font_family)
-        token_font_size = scale_font_size(tokens_config.get('font_size', self.chat_config.get('font_size', 11)))
-        
-        # Convert token_bg and token_text to lists if they're QColor objects
-        if hasattr(token_bg, 'red'):
-            token_bg = [token_bg.red(), token_bg.green(), token_bg.blue()]
-        if hasattr(token_text, 'red'):
-            token_text = [token_text.red(), token_text.green(), token_text.blue()]
-        if hasattr(token_border, 'red'):
-            token_border = [token_border.red(), token_border.green(), token_border.blue()]
-        if hasattr(token_focus, 'red'):
-            token_focus = [token_focus.red(), token_focus.green(), token_focus.blue()]
-        
-        # Resolve font family (already imported at top of file)
-        resolved_token_font_family = resolve_font_family(token_font_family)
-        
-        # Convert padding to [horizontal, vertical] format if needed
-        if isinstance(token_padding, (int, float)):
-            spinbox_padding_tokens = [token_padding, token_padding]
-        elif isinstance(token_padding, list) and len(token_padding) == 2:
-            spinbox_padding_tokens = token_padding
-        else:
-            spinbox_padding_tokens = [6, 8]
-
-        timeout_config = self.timeout_config
-        timeout_padding = timeout_config.get('padding', token_padding)
-
-        # Convert padding to [horizontal, vertical] format if needed
-        if isinstance(timeout_padding, (int, float)):
-            spinbox_padding_timeout = [timeout_padding, timeout_padding]
-        elif isinstance(timeout_padding, list) and len(timeout_padding) == 2:
-            spinbox_padding_timeout = timeout_padding
-        else:
-            spinbox_padding_timeout = spinbox_padding_tokens
-        
-        # Apply spinbox styling using StyleManager (tokens and timeout separately)
-        StyleManager.style_spinboxes(
-            [self.tokens_spin],
-            self.config,
-            text_color=token_text,
-            font_family=resolved_token_font_family,
-            font_size=token_font_size,
-            bg_color=token_bg,
-            border_color=token_border,
-            focus_border_color=token_focus,
-            border_width=token_border_width,
-            border_radius=token_border_radius,
-            padding=spinbox_padding_tokens
-        )
-
-        StyleManager.style_spinboxes(
-            [self.timeout_spin],
-            self.config,
-            text_color=token_text,
-            font_family=resolved_token_font_family,
-            font_size=token_font_size,
-            bg_color=token_bg,
-            border_color=token_border,
-            focus_border_color=token_focus,
-            border_width=token_border_width,
-            border_radius=token_border_radius,
-            padding=spinbox_padding_timeout
-        )
-        
         # Label styling
         label_style = f"""
             QLabel {{
@@ -539,119 +449,16 @@ class DetailAIChatView(QWidget):
             }}
         """
         self.model_label.setStyleSheet(label_style)
-        self.tokens_label.setStyleSheet(label_style)
-        self.timeout_label.setStyleSheet(label_style)
+        self.chat_usage_label.setStyleSheet(self._usage_label_style())
     
-    def _setup_tokens_animation(self) -> None:
-        if not hasattr(self, 'tokens_container'):
-            return
-        self.tokens_width_animation = QPropertyAnimation(self.tokens_container, b"maximumWidth", self)
-        self.tokens_width_animation.setDuration(self.tokens_animation_duration)
-        self.tokens_width_animation.setEasingCurve(QEasingCurve.Type.InOutQuad)
-        
-        self.tokens_opacity_animation = QPropertyAnimation(self.tokens_opacity_effect, b"opacity", self)
-        self.tokens_opacity_animation.setDuration(self.tokens_animation_duration)
-        self.tokens_opacity_animation.setEasingCurve(QEasingCurve.Type.InOutQuad)
-        
-        self.tokens_animation = QParallelAnimationGroup(self)
-        self.tokens_animation.addAnimation(self.tokens_width_animation)
-        self.tokens_animation.addAnimation(self.tokens_opacity_animation)
-        self.tokens_animation.finished.connect(self._on_tokens_animation_finished)
-    
-    def _capture_tokens_full_width(self) -> None:
-        if not hasattr(self, 'tokens_container'):
-            return
-        width = self.tokens_container.sizeHint().width()
-        if width <= 0:
-            return
-        self._tokens_full_width = width
-        if self._tokens_visible:
-            self.tokens_container.setMaximumWidth(width)
-        else:
-            self.tokens_container.setMaximumWidth(0)
-    
-    def _update_tokens_visibility(self) -> None:
-        if not hasattr(self, 'model_row_frame'):
-            return
-        available_width = self.model_row_frame.width()
-        should_show = available_width >= self.tokens_collapse_threshold
-        self._set_tokens_visible(should_show)
-    
-    def _set_collapsible_controls_visible(self, visible: bool) -> None:
-        """Show or hide timeout and tokens spacers and controls (reactive layout)."""
-        if hasattr(self, 'timeout_spacer'):
-            w = self._timeout_spacer_width if visible else 0
-            self.timeout_spacer.setFixedWidth(w)
-            self.timeout_spacer.setVisible(visible)
-        if hasattr(self, 'timeout_container'):
-            self.timeout_container.setVisible(visible)
-        if hasattr(self, 'tokens_spacer'):
-            w = self._tokens_spacer_width if visible else 0
-            self.tokens_spacer.setFixedWidth(w)
-            self.tokens_spacer.setVisible(visible)
-        if hasattr(self, 'tokens_container'):
-            pass  # tokens_container visibility/width handled by animation or below
-    
-    def _set_tokens_visible(self, visible: bool) -> None:
-        if not self.tokens_animation:
-            self.tokens_container.setVisible(visible)
-            self._set_collapsible_controls_visible(visible)
-            self._tokens_visible = visible
-            self._update_model_combo_expansion(visible)
-            return
-        
-        if self._tokens_visible == visible and not self._tokens_visibility_pending:
-            return
-        
-        self._tokens_target_visible = visible
-        self._tokens_visibility_pending = True
-        
-        self._set_collapsible_controls_visible(visible)
-        self.tokens_animation.stop()
-        
-        if visible:
-            self.tokens_container.setVisible(True)
-            if self._tokens_full_width <= 0:
-                self._tokens_full_width = max(0, self.tokens_container.sizeHint().width())
-        
-        current_width = self.tokens_container.maximumWidth()
-        end_width = self._tokens_full_width if visible else 0
-        if end_width <= 0 and visible:
-            end_width = max(0, self.tokens_container.sizeHint().width())
-        
-        self.tokens_width_animation.setStartValue(max(0, current_width))
-        self.tokens_width_animation.setEndValue(max(0, end_width))
-        
-        current_opacity = self.tokens_opacity_effect.opacity()
-        self.tokens_opacity_animation.setStartValue(current_opacity)
-        self.tokens_opacity_animation.setEndValue(1.0 if visible else 0.0)
-        
-        # Update model combo expansion state
-        self._update_model_combo_expansion(visible)
-        
-        self.tokens_animation.start()
-    
-    def _on_tokens_animation_finished(self) -> None:
-        self._tokens_visible = self._tokens_target_visible
-        self._tokens_visibility_pending = False
-        
-        if not self._tokens_visible:
-            self.tokens_container.setVisible(False)
-            self.tokens_container.setMaximumWidth(0)
-            self.tokens_opacity_effect.setOpacity(0.0)
-            self._set_collapsible_controls_visible(False)
-        else:
-            target_width = self._tokens_full_width or self.tokens_container.sizeHint().width()
-            self.tokens_container.setMaximumWidth(max(0, target_width))
-            self.tokens_opacity_effect.setOpacity(1.0)
-            self._set_collapsible_controls_visible(True)
-        
-        # Ensure model combo expansion state is correct after animation
-        self._update_model_combo_expansion(self._tokens_visible)
-    
-    def _update_model_combo_expansion(self, tokens_visible: bool) -> None:
-        """Model combo uses stretch layout and always expands to use available width; no-op for compatibility."""
-        pass
+    def _usage_label_style(self) -> str:
+        color = self.usage_text_color
+        return (
+            f"color: rgb({color[0]}, {color[1]}, {color[2]});"
+            f"font-family: \"{self.usage_font_family}\";"
+            f"font-size: {self.usage_font_size}pt;"
+            "background: transparent;"
+        )
     
     def _show_placeholder(self) -> None:
         """Show placeholder message when no conversation exists."""
@@ -808,6 +615,8 @@ class DetailAIChatView(QWidget):
         
         # Add message row to messages layout
         self.messages_layout.insertWidget(self.messages_layout.count() - 1, message_row)
+        if role in ("ai", "error"):
+            self._last_reply_row = message_row
         
         # Update message width after widget is added (scroll area might not be sized yet)
         QTimer.singleShot(100, lambda: self._update_single_message_width(message_label))
@@ -865,11 +674,103 @@ class DetailAIChatView(QWidget):
     def _clear_messages(self) -> None:
         """Clear all messages from the chat."""
         self._move_link_hover.hide()
+        self._usage_tips.hide()
         # Remove all widgets except the stretch
         while self.messages_layout.count() > 1:
             item = self.messages_layout.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
+
+    def _format_stats_caption(self, stats: ReplyStats, *, include_replies: bool = False) -> str:
+        return format_usage_caption(
+            stats,
+            duration_decimals=self.usage_duration_decimals,
+            duration_format=self.usage_copy['duration_format'],
+            reply_singular=self.usage_copy['reply_singular'],
+            reply_plural=self.usage_copy['reply_plural'],
+            include_replies=include_replies,
+        )
+
+    def _add_usage_caption(self, message_row: QWidget, stats: ReplyStats, align) -> None:
+        """Insert a muted usage caption immediately after the reply or error row."""
+        caption = QLabel(self._format_stats_caption(stats))
+        caption.setStyleSheet(self._usage_label_style())
+        caption.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        caption.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self._usage_tips.attach(
+            caption,
+            lambda stats=stats: self._usage_tip(self.usage_copy['reply_title'], stats),
+        )
+        caption_row = QWidget()
+        caption_row.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        row_layout = QHBoxLayout(caption_row)
+        row_layout.setContentsMargins(self.usage_reply_margin, 0, self.usage_reply_margin, 0)
+        row_layout.setSpacing(0)
+        if align == Qt.AlignmentFlag.AlignCenter:
+            row_layout.addStretch()
+            row_layout.addWidget(caption)
+            row_layout.addStretch()
+        else:
+            row_layout.addWidget(caption)
+            row_layout.addStretch()
+        insert_at = self.messages_layout.indexOf(message_row) + 1
+        if insert_at <= 0:
+            insert_at = self.messages_layout.count() - 1
+        self.messages_layout.insertWidget(insert_at, caption_row)
+        QTimer.singleShot(50, self._scroll_to_bottom)
+
+    def _usage_detail_rows(self, stats: ReplyStats, *, include_replies: bool = False) -> Tuple[Tuple[str, str], ...]:
+        rows: List[Tuple[str, str]] = []
+        usage = stats.usage
+        if usage is not None:
+            rows.append((self.usage_copy['input_label'], f"{usage.input_tokens:,}"))
+            if usage.cached_tokens is not None:
+                rows.append((self.usage_copy['cached_label'], f"{usage.cached_tokens:,}"))
+            if usage.cache_write_tokens is not None:
+                rows.append((self.usage_copy['cache_write_label'], f"{usage.cache_write_tokens:,}"))
+            cache_share = usage.cache_share_percent()
+            if cache_share is not None:
+                rows.append((
+                    self.usage_copy['cache_share_label'],
+                    self.usage_copy['cache_share_format'].format(
+                        value=f"{cache_share:.{self.usage_cache_share_decimals}f}"
+                    ),
+                ))
+            rows.append((self.usage_copy['output_label'], f"{usage.output_tokens:,}"))
+            if usage.reasoning_tokens is not None:
+                rows.append((self.usage_copy['reasoning_label'], f"{usage.reasoning_tokens:,}"))
+        if stats.duration_seconds is not None:
+            rows.append((
+                self.usage_copy['duration_label'],
+                self.usage_copy['duration_format'].format(
+                    value=f"{stats.duration_seconds:.{self.usage_duration_decimals}f}"
+                ),
+            ))
+        speed = stats.output_tokens_per_second()
+        if speed is not None:
+            rows.append((
+                self.usage_copy['speed_label'],
+                self.usage_copy['speed_format'].format(
+                    value=f"{speed:.{self.usage_speed_decimals}f}"
+                ),
+            ))
+        stop_reason = format_stop_reason(stats.stop_reason, self.usage_stop_reasons)
+        if stop_reason:
+            rows.append((self.usage_copy['stop_reason_label'], stop_reason))
+        if stats.model:
+            rows.append((self.usage_copy['model_label'], stats.model))
+        if include_replies and stats.reply_count > 0:
+            rows.append((self.usage_copy['replies_label'], str(stats.reply_count)))
+        return tuple(rows)
+
+    def _usage_tip(self, title: str, stats: ReplyStats, *, include_replies: bool = False) -> HoverDetailTip:
+        return HoverDetailTip(title, details=self._usage_detail_rows(stats, include_replies=include_replies))
+
+    def _chat_usage_tip(self) -> HoverDetailTip:
+        stats = self._chat_stats
+        if stats is None:
+            return HoverDetailTip(self.usage_copy['chat_title'])
+        return self._usage_tip(self.usage_copy['chat_title'], stats, include_replies=True)
     
     def _on_send_clicked(self) -> None:
         """Handle send button click."""
@@ -959,16 +860,10 @@ class DetailAIChatView(QWidget):
             self._ai_chat_controller.error_occurred.disconnect(self._on_error_occurred)
             self._ai_chat_controller.request_started.disconnect(self._on_request_started)
             self._ai_chat_controller.request_completed.disconnect(self._on_request_completed)
+            self._ai_chat_controller.reply_usage_added.disconnect(self._on_reply_usage_added)
+            self._ai_chat_controller.chat_usage_changed.disconnect(self._on_chat_usage_changed)
             try:
                 self.model_combo.currentTextChanged.disconnect(self._on_model_changed)
-            except (TypeError, RuntimeError):
-                pass
-            try:
-                self.tokens_spin.valueChanged.disconnect(self._on_tokens_changed)
-            except (TypeError, RuntimeError):
-                pass
-            try:
-                self.timeout_spin.valueChanged.disconnect(self._on_timeout_changed)
             except (TypeError, RuntimeError):
                 pass
         
@@ -980,19 +875,32 @@ class DetailAIChatView(QWidget):
         controller.error_occurred.connect(self._on_error_occurred)
         controller.request_started.connect(self._on_request_started)
         controller.request_completed.connect(self._on_request_completed)
+        controller.reply_usage_added.connect(self._on_reply_usage_added)
+        controller.chat_usage_changed.connect(self._on_chat_usage_changed)
         self.model_combo.currentTextChanged.connect(self._on_model_changed)
-        self.tokens_spin.valueChanged.connect(self._on_tokens_changed)
-        self.timeout_spin.valueChanged.connect(self._on_timeout_changed)
-        self._on_tokens_changed(self.tokens_spin.value())
-        self.timeout_spin.blockSignals(True)
-        self.timeout_spin.setValue(controller.get_request_timeout_seconds())
-        self.timeout_spin.blockSignals(False)
         
         # Populate model dropdown
         self._populate_models()
+        self._restore_from_controller()
         
         # Install event filter to update message widths when scroll area is resized
         self.scroll_area.installEventFilter(self)
+
+    def _restore_from_controller(self) -> None:
+        """Rebuild the visible transcript from the controller after a view rebuild."""
+        controller = self._ai_chat_controller
+        if controller is None:
+            return
+        for entry in controller.get_display_entries():
+            if entry.role == "error":
+                self._on_error_occurred(entry.content)
+            else:
+                self._on_message_added(entry.role, entry.content)
+            if entry.stats is not None:
+                self._on_reply_usage_added(entry.stats)
+        self._on_chat_usage_changed(controller.get_chat_stats())
+        if controller.is_request_in_progress():
+            self._on_request_started()
     
     def _on_message_added(self, role: str, content: str) -> None:
         """Handle message added from controller.
@@ -1004,11 +912,15 @@ class DetailAIChatView(QWidget):
         # Hide typing indicator when any message is added (especially AI responses)
         self._hide_typing_indicator()
         self._add_message(role, content)
+        if role == "ai":
+            self._last_reply_align = Qt.AlignmentFlag.AlignLeft
     
     def _on_conversation_cleared(self) -> None:
         """Handle conversation cleared from controller."""
         self._hide_typing_indicator()
         self._clear_messages()
+        self._last_reply_row = None
+        self._on_chat_usage_changed(None)
         # Don't show placeholder - empty chat area is fine
     
     def _on_error_occurred(self, error_message: str) -> None:
@@ -1017,7 +929,27 @@ class DetailAIChatView(QWidget):
         Args:
             error_message: Error message to display.
         """
+        self._hide_typing_indicator()
         self._add_message("error", f"Error: {error_message}")
+        self._last_reply_align = Qt.AlignmentFlag.AlignCenter
+
+    def _on_reply_usage_added(self, stats: ReplyStats) -> None:
+        """Show the muted usage caption under the latest reply or error."""
+        if self._last_reply_row is None or stats is None or not stats.has_caption():
+            return
+        self._add_usage_caption(self._last_reply_row, stats, self._last_reply_align)
+
+    def _on_chat_usage_changed(self, stats: Optional[ReplyStats]) -> None:
+        """Update the chat total on the model row."""
+        self._chat_stats = stats
+        if stats is None or not stats.has_caption():
+            self.chat_usage_label.clear()
+            self.chat_usage_host.hide()
+            return
+        prefix = self.usage_copy['chat_prefix']
+        caption = self._format_stats_caption(stats, include_replies=True)
+        self.chat_usage_label.setText(f"{prefix} {caption}".strip())
+        self.chat_usage_host.show()
     
     def _tip_for_notation(self, notation: str) -> Optional[MoveLinkTip]:
         controller = self._ai_chat_controller
@@ -1042,6 +974,7 @@ class DetailAIChatView(QWidget):
 
     def hideEvent(self, event) -> None:  # noqa: N802
         self._move_link_hover.hide()
+        self._usage_tips.hide()
         super().hideEvent(event)
 
     def _on_ai_move_link_activated(self, link: str) -> None:
@@ -1079,47 +1012,41 @@ class DetailAIChatView(QWidget):
         """Populate the model dropdown with available models."""
         if not self._ai_chat_controller:
             return
-        
-        self.model_combo.clear()
-        self.model_combo.setEnabled(True)
-        
-        # Get available models from controller
-        models = self._ai_chat_controller.get_available_models()
-        
-        if not models:
-            self.model_combo.addItem("No models available")
-            self.model_combo.setEnabled(False)
-            return
-        
-        # Add models to dropdown
-        for model in models:
-            self.model_combo.addItem(model)
-        
-        # Set default model
-        default_model = self._ai_chat_controller.get_default_model()
-        if default_model:
-            index = self.model_combo.findText(default_model)
-            if index >= 0:
-                self.model_combo.setCurrentIndex(index)
-                self._ai_chat_controller.set_selected_model(default_model)
-            else:
-                # If default model not in list, select first available
-                if self.model_combo.count() > 0:
-                    self.model_combo.setCurrentIndex(0)
-                    self._ai_chat_controller.set_selected_model(self.model_combo.currentText())
-        else:
-            # No default model, select first available
+
+        preferred_model = (
+            self._ai_chat_controller.get_selected_model()
+            or self._ai_chat_controller.get_default_model()
+        )
+        self.model_combo.blockSignals(True)
+        try:
+            self.model_combo.clear()
+            self.model_combo.setEnabled(True)
+
+            models = self._ai_chat_controller.get_available_models()
+            if not models:
+                self.model_combo.addItem("No models available")
+                self.model_combo.setEnabled(False)
+                return
+
+            for model in models:
+                self.model_combo.addItem(model)
+
+            if preferred_model:
+                index = self.model_combo.findText(preferred_model)
+                if index >= 0:
+                    self.model_combo.setCurrentIndex(index)
+                    self._ai_chat_controller.set_selected_model(preferred_model)
+                    return
+
             if self.model_combo.count() > 0:
                 self.model_combo.setCurrentIndex(0)
                 self._ai_chat_controller.set_selected_model(self.model_combo.currentText())
+        finally:
+            self.model_combo.blockSignals(False)
     
     def refresh_model_list(self) -> None:
-        """Refresh the model dropdown and timeout value from current provider settings."""
+        """Refresh the model dropdown from current provider settings."""
         self._populate_models()
-        if self._ai_chat_controller and hasattr(self, 'timeout_spin'):
-            self.timeout_spin.blockSignals(True)
-            self.timeout_spin.setValue(self._ai_chat_controller.get_request_timeout_seconds())
-            self.timeout_spin.blockSignals(False)
     
     def _on_model_changed(self, model_string: str) -> None:
         """Handle model selection change.
@@ -1129,16 +1056,6 @@ class DetailAIChatView(QWidget):
         """
         if self._ai_chat_controller and model_string != "No models available":
             self._ai_chat_controller.set_selected_model(model_string)
-    
-    def _on_tokens_changed(self, value: int) -> None:
-        """Handle token limit changes."""
-        if self._ai_chat_controller:
-            self._ai_chat_controller.set_token_limit(value)
-
-    def _on_timeout_changed(self, value: int) -> None:
-        """Handle request timeout changes."""
-        if self._ai_chat_controller:
-            self._ai_chat_controller.set_request_timeout_seconds(value)
 
     def eventFilter(self, obj, event: QEvent) -> bool:
         """Event filter to handle scroll area resize events.
@@ -1150,8 +1067,6 @@ class DetailAIChatView(QWidget):
         Returns:
             False to allow event to continue processing.
         """
-        if obj == getattr(self, 'model_row_frame', None) and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
-            QTimer.singleShot(0, self._update_tokens_visibility)
         if obj == self.scroll_area and event.type() == QEvent.Type.Resize:
             # Update max width of all message labels when scroll area is resized
             self._update_message_widths()

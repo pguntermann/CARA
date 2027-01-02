@@ -17,11 +17,13 @@ from PyQt6.QtWidgets import (
     QToolButton,
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QSize
-from PyQt6.QtGui import QShowEvent, QPalette, QColor, QAction, QIcon
+from PyQt6.QtGui import QShowEvent, QHideEvent, QMoveEvent, QPalette, QColor, QAction, QIcon
 from typing import Dict, Any, Optional, List
 
 from app.utils.external_open import open_user_manual
 from app.utils.themed_icon import themed_icon_from_svg, SVG_MENU_INFO
+from app.views.widgets.caret_hover_tips import CaretHoverTips
+from app.views.widgets.hover_detail_popup import HoverDetailTip
 
 
 class ModelDiscoveryThread(QThread):
@@ -113,6 +115,8 @@ class AIModelSettingsDialog(QDialog):
         
         # Load config values
         self._load_config()
+        self._tip_copy = self.config["ui"]["dialogs"]["ai_model_settings"]["tooltips"]
+        self._caret_tips = CaretHoverTips(self.config, self, int(self._tip_copy["wrap_width"]))
         
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         
@@ -211,6 +215,37 @@ class AIModelSettingsDialog(QDialog):
         super().showEvent(event)
         self._apply_configured_dialog_size()
         self._load_settings()
+
+    def moveEvent(self, event: QMoveEvent) -> None:
+        super().moveEvent(event)
+        self._caret_tips.hide()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self._caret_tips.hide()
+        super().hideEvent(event)
+
+    def _field_tip(self, key: str) -> HoverDetailTip:
+        body = str(self._tip_copy[f"{key}_body"])
+        if key == "timeout":
+            body = body.format(
+                minimum=self.request_timeout_spinbox.minimum(),
+                maximum=self.request_timeout_spinbox.maximum(),
+            )
+        elif key == "max_output":
+            tokens = self.config["ui"]["panels"]["detail"]["ai_chat"]["tokens"]
+            body = body.format(
+                minimum=int(tokens["minimum"]),
+                maximum=int(tokens["maximum"]),
+                default=int(tokens["default"]),
+            )
+        elif key == "custom_base_url":
+            body = body.format(default_url=self.default_custom_base_url)
+        return HoverDetailTip(str(self._tip_copy[f"{key}_title"]), body=body)
+
+    def _attach_field_tip(self, key: str, *widgets) -> None:
+        tip = self._field_tip(key)
+        for widget in widgets:
+            self._caret_tips.attach(widget, tip)
     
     def _setup_ui(self) -> None:
         """Setup the dialog UI."""
@@ -244,22 +279,40 @@ class AIModelSettingsDialog(QDialog):
         
         layout.addWidget(providers_widget)
         
-        # Request timeout (applies to all providers)
-        timeout_layout = QFormLayout()
-        timeout_layout.setSpacing(self.fields_config.get('spacing', 8))
-        timeout_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
-        timeout_layout.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        # Request timeout and max output apply to all providers
+        limits_layout = QFormLayout()
+        limits_layout.setSpacing(int(self.fields_config['spacing']))
+        limits_layout.setContentsMargins(0, 0, 0, 0)
+        limits_layout.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        limits_layout.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        limits_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+        spinbox_width = int(self.inputs_config['spinbox_width'])
         timeout_label = QLabel("Request timeout (seconds):")
         timeout_label.setMinimumWidth(self.form_label_min_width)
         self.request_timeout_spinbox = QSpinBox()
         self.request_timeout_spinbox.setRange(10, 600)
         self.request_timeout_spinbox.setValue(60)
-        # Wide enough for three digits + inner text margins (same padding as other inputs after styling).
-        self.request_timeout_spinbox.setMinimumWidth(80)
-        timeout_layout.addRow(timeout_label, self.request_timeout_spinbox)
-        timeout_widget = QWidget()
-        timeout_widget.setLayout(timeout_layout)
-        layout.addWidget(timeout_widget, 0, Qt.AlignmentFlag.AlignLeft)
+        self.request_timeout_spinbox.setFixedWidth(spinbox_width)
+        self._attach_field_tip("timeout", timeout_label, self.request_timeout_spinbox)
+        limits_layout.addRow(timeout_label, self.request_timeout_spinbox)
+
+        tokens_config = self.config["ui"]["panels"]["detail"]["ai_chat"]["tokens"]
+        usage_copy = self.config["ui"]["panels"]["detail"]["ai_chat"]["usage"]
+        max_output_label = QLabel(str(usage_copy["max_output_label"]) + ":")
+        max_output_label.setMinimumWidth(self.form_label_min_width)
+        self.max_output_spinbox = QSpinBox()
+        self.max_output_spinbox.setRange(
+            int(tokens_config["minimum"]),
+            int(tokens_config["maximum"]),
+        )
+        self.max_output_spinbox.setSingleStep(int(tokens_config["step"]))
+        self.max_output_spinbox.setValue(int(tokens_config["default"]))
+        self.max_output_spinbox.setFixedWidth(spinbox_width)
+        self._attach_field_tip("max_output", max_output_label, self.max_output_spinbox)
+        limits_layout.addRow(max_output_label, self.max_output_spinbox)
+        limits_widget = QWidget()
+        limits_widget.setLayout(limits_layout)
+        layout.addWidget(limits_widget, 0, Qt.AlignmentFlag.AlignLeft)
         
         # Buttons
         button_layout = QHBoxLayout()
@@ -269,6 +322,7 @@ class AIModelSettingsDialog(QDialog):
         # Refresh Models button (left side)
         self.refresh_models_button = QPushButton("Refresh Models")
         self.refresh_models_button.clicked.connect(self._refresh_all_models)
+        self._attach_field_tip("refresh", self.refresh_models_button)
         button_layout.addWidget(self.refresh_models_button)
         
         button_layout.addStretch()
@@ -297,12 +351,12 @@ class AIModelSettingsDialog(QDialog):
             self.label_text_color.blue(),
         )
         self.help_button = QToolButton()
-        self.help_button.setToolTip(self.help_tooltip)
+        self._attach_field_tip("help", self.help_button)
         self.help_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.help_button.setAutoRaise(True)
         self.help_button.setFixedSize(btn_size, btn_size)
         self.help_button.setIconSize(QSize(icon_size, icon_size))
-        self.help_button.setAccessibleName(self.help_tooltip)
+        self.help_button.setAccessibleName(self._tip_copy["help_title"])
         self.help_button.setIcon(themed_icon_from_svg(SVG_MENU_INFO, tint))
         self.help_button.setStyleSheet(
             f"QToolButton {{"
@@ -352,6 +406,8 @@ class AIModelSettingsDialog(QDialog):
         
         # Store reference
         setattr(self, f"{provider_key}_api_key_input", api_key_input)
+        setattr(self, f"{provider_key}_api_key_label", api_key_label)
+        self._attach_field_tip(f"{provider_key}_api_key", api_key_label, api_key_input)
         
         form_layout.addRow(api_key_label, api_key_input)
         
@@ -367,6 +423,8 @@ class AIModelSettingsDialog(QDialog):
         
         # Store reference
         setattr(self, f"{provider_key}_model_combo", model_combo)
+        setattr(self, f"{provider_key}_model_label", model_label)
+        self._attach_field_tip(f"{provider_key}_model", model_label, model_combo)
         
         form_layout.addRow(model_label, model_combo)
         
@@ -388,6 +446,7 @@ class AIModelSettingsDialog(QDialog):
         enable_checkbox.setChecked(False)
         enable_checkbox.toggled.connect(self._on_custom_enabled_toggled)
         self.custom_enabled_checkbox = enable_checkbox
+        self._attach_field_tip("custom_enabled", enable_checkbox)
         form_layout.addRow(enable_checkbox)
         
         gap_after_checkbox = self.fields_config.get("custom_endpoint_checkbox_spacing", 16)
@@ -408,6 +467,8 @@ class AIModelSettingsDialog(QDialog):
         base_url_input.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         base_url_input.setMinimumWidth(200)
         self.custom_base_url_input = base_url_input
+        self.custom_base_url_label = base_url_label
+        self._attach_field_tip("custom_base_url", base_url_label, base_url_input)
         form_layout.addRow(base_url_label, base_url_input)
         
         api_key_label = QLabel("API Key (optional):")
@@ -418,6 +479,8 @@ class AIModelSettingsDialog(QDialog):
         api_key_input.setMinimumWidth(200)
         self._add_password_reveal(api_key_input)
         self.custom_api_key_input = api_key_input
+        self.custom_api_key_label = api_key_label
+        self._attach_field_tip("custom_api_key", api_key_label, api_key_input)
         form_layout.addRow(api_key_label, api_key_input)
         
         model_label = QLabel("Default Model:")
@@ -427,6 +490,8 @@ class AIModelSettingsDialog(QDialog):
         model_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         model_combo.setMinimumWidth(200)
         self.custom_model_combo = model_combo
+        self.custom_model_label = model_label
+        self._attach_field_tip("custom_model", model_label, model_combo)
         form_layout.addRow(model_label, model_combo)
         
         group.setLayout(form_layout)
@@ -468,7 +533,7 @@ class AIModelSettingsDialog(QDialog):
         icon_hide = themed_icon_from_svg("app/resources/icons/eye_off.svg", tint)
         action = QAction(self)
         action.setIcon(icon_show)
-        action.setToolTip("Show password")
+        action.setToolTip("")
         action.triggered.connect(lambda checked=False, le=line_edit: self._toggle_password_reveal(le))
         line_edit.addAction(action, QLineEdit.ActionPosition.TrailingPosition)
         self._password_reveal_data[id(line_edit)] = {
@@ -478,18 +543,16 @@ class AIModelSettingsDialog(QDialog):
         }
     
     def _toggle_password_reveal(self, line_edit: QLineEdit) -> None:
-        """Toggle API key visibility and update the reveal action icon and tooltip."""
+        """Toggle API key visibility and update the reveal action icon."""
         data = self._password_reveal_data.get(id(line_edit))
         if not data:
             return
         if line_edit.echoMode() == QLineEdit.EchoMode.Password:
             line_edit.setEchoMode(QLineEdit.EchoMode.Normal)
             data["action"].setIcon(data["icon_hide"])
-            data["action"].setToolTip("Hide password")
         else:
             line_edit.setEchoMode(QLineEdit.EchoMode.Password)
             data["action"].setIcon(data["icon_show"])
-            data["action"].setToolTip("Show password")
     
     def _populate_model_combo(self, provider_key: str, models: List[str], preferred_model: str = "") -> None:
         """Populate a provider's model combo with the provided list."""
@@ -589,6 +652,15 @@ class AIModelSettingsDialog(QDialog):
         ai_summary = settings.get("ai_summary", {})
         timeout = max(10, min(600, int(ai_summary.get("request_timeout_seconds", 60))))
         self.request_timeout_spinbox.setValue(timeout)
+        tokens_config = self.config.get("ui", {}).get("panels", {}).get("detail", {}).get("ai_chat", {}).get("tokens", {})
+        default_output = int(tokens_config.get("default", 2000))
+        minimum_output = int(tokens_config.get("minimum", 256))
+        maximum_output = int(tokens_config.get("maximum", 16000))
+        try:
+            max_output = int(ai_summary.get("max_output_tokens", default_output))
+        except (TypeError, ValueError):
+            max_output = default_output
+        self.max_output_spinbox.setValue(max(minimum_output, min(maximum_output, max_output)))
 
         self._suppress_custom_endpoint_disclaimer = False
     
@@ -803,7 +875,10 @@ class AIModelSettingsDialog(QDialog):
             }
         }
         
-        ai_summary_updates = {"request_timeout_seconds": self.request_timeout_spinbox.value()}
+        ai_summary_updates = {
+            "request_timeout_seconds": self.request_timeout_spinbox.value(),
+            "max_output_tokens": self.max_output_spinbox.value(),
+        }
         has_openai_key = bool(openai_api_key)
         has_anthropic_key = bool(anthropic_api_key)
         has_custom = bool(custom_enabled and custom_base_url)
